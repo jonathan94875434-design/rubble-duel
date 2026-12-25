@@ -53,3 +53,88 @@ export class SkyLight {
     return this.L[bx + w.X * (bz + w.Z * by)] / 15;
   }
 }
+
+// 燈光：每盞燈從自己那一格往外「流」出去，碰到牆就停、繞過轉角會變暗，加總之後放進一張彩色的 3D 貼圖給著色器查。
+// 好處：燈再多，畫面的成本都一樣（只多查一次貼圖）；牆被打破時光會跟著漏出去。
+const GMAX = 4;   // 貼圖存得下的最大亮度
+export class GlowLight {
+  constructor(world) {
+    this.w = world;
+    const { X, Y, Z } = world, n = X * Y * Z;
+    this.acc = new Float32Array(n * 3); this.data = new Uint8Array(n * 4);
+    const t = this.tex = new THREE.Data3DTexture(this.data, X, Z, Y);
+    t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.minFilter = t.magFilter = THREE.LinearFilter;
+    t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
+    this.lamps = []; this.dirty = new Set(); this.at = 0;
+    this.dist = new Int16Array(33 * 33 * 33); this.q = new Int32Array(33 * 33 * 33);
+  }
+
+  // 一盞燈 = { x, y, z（公尺）, r（照多遠，公尺，最多 8）, c: [r, g, b]（已經乘好亮度） }
+  setLamps(list) {
+    this.acc.fill(0); this.dirty.clear(); this.lamps = list;
+    for (const l of list) { this._trace(l); this._add(l, 1); }
+    this._encode(0, 0, 0, this.w.X - 1, this.w.Y - 1, this.w.Z - 1); this.tex.needsUpdate = true;
+  }
+  // 地形換回原樣（新的一局）：之前因為牆被打破而改過的燈要重算
+  relight() { for (const l of this.lamps) if (l.moved) { this.dirty.add(l); l.moved = false; } this.at = 0; }
+  remove(l) { const i = this.lamps.indexOf(l); if (i < 0) return; this.lamps.splice(i, 1); this.dirty.delete(l); this._add(l, -1); this._enc(l); this.tex.needsUpdate = true; }
+
+  // 這一格的方塊變了 → 附近的燈要重算
+  touch(x, y, z) { for (const l of this.lamps) if (Math.abs(x - l.bx) <= l.R && Math.abs(y - l.by) <= l.R && Math.abs(z - l.bz) <= l.R) this.dirty.add(l); }
+  update(now) {
+    if (!this.dirty.size || now - this.at < 130) return;
+    this.at = now; let n = 0;
+    for (const l of this.dirty) { this._add(l, -1); this._trace(l); this._add(l, 1); this._enc(l); l.moved = true; this.dirty.delete(l); if (++n >= 10) break; }   // 一次最多算 10 盞，剩下的下一輪
+    this.tex.needsUpdate = true;
+  }
+
+  _trace(l) {
+    const w = this.w, R = l.R = Math.min(16, Math.ceil(l.r / BS)), S = 2 * R + 1, SS = S * S, D = this.dist, q = this.q;
+    const bx = l.bx = Math.floor(l.x / BS), by = l.by = Math.floor(l.y / BS), bz = l.bz = Math.floor(l.z / BS);
+    const L = l.loc && l.loc.length === SS * S ? l.loc : (l.loc = new Float32Array(SS * S)); L.fill(0);
+    D.fill(-1, 0, SS * S);
+    let head = 0, tail = 0; const s0 = R + S * (R + S * R); D[s0] = 0; q[tail++] = s0;
+    while (head < tail) {
+      const i = q[head++], x = i % S, r = (i - x) / S, z = r % S, y = (r - z) / S, p = D[i];
+      const dx = x - R, dy = y - R, dz = z - R, d = Math.sqrt(dx * dx + dy * dy + dz * dz) * BS / l.r;
+      if (d >= 1) continue;
+      const det = p - Math.abs(dx) - Math.abs(dy) - Math.abs(dz), f = 1 - d * d, m = d * l.r;
+      const v = (f * f / (1 + m * m * 0.16)) * Math.max(0, 1 - det / 9);       // det = 繞了多少路：轉角後面比較暗
+      if (v <= 0.002) continue;
+      L[i] = v;
+      if (p >= R * 2) continue;
+      for (let k = 0; k < 6; k++) {
+        const nx = x + (k === 0 ? 1 : k === 1 ? -1 : 0), ny = y + (k === 2 ? 1 : k === 3 ? -1 : 0), nz = z + (k === 4 ? 1 : k === 5 ? -1 : 0);
+        if (nx < 0 || ny < 0 || nz < 0 || nx >= S || ny >= S || nz >= S) continue;
+        const j = nx + S * (nz + S * ny);
+        if (D[j] >= 0) continue;
+        const wx = bx + nx - R, wy = by + ny - R, wz = bz + nz - R;
+        if (!w.inb(wx, wy, wz) || w.types[wx + w.X * (wz + w.Z * wy)]) continue;
+        D[j] = p + 1; q[tail++] = j;
+      }
+    }
+  }
+  _add(l, sg) {
+    const w = this.w, A = this.acc, L = l.loc, R = l.R, S = 2 * R + 1, r = l.c[0] * sg, g = l.c[1] * sg, b = l.c[2] * sg;
+    for (let i = 0; i < L.length; i++) {
+      const v = L[i]; if (!v) continue;
+      const x = i % S, q = (i - x) / S, z = q % S, y = (q - z) / S, j = (l.bx + x - R + w.X * (l.bz + z - R + w.Z * (l.by + y - R))) * 3;
+      A[j] += r * v; A[j + 1] += g * v; A[j + 2] += b * v;
+    }
+  }
+  _enc(l) { this._encode(l.bx - l.R, l.by - l.R, l.bz - l.R, l.bx + l.R, l.by + l.R, l.bz + l.R); }
+  _encode(x0, y0, z0, x1, y1, z1) {
+    const w = this.w, A = this.acc, T = this.data, e = (v) => (v <= 0.0001 ? 0 : Math.min(255, Math.sqrt(v / GMAX) * 255));
+    x0 = Math.max(0, x0); y0 = Math.max(0, y0); z0 = Math.max(0, z0); x1 = Math.min(w.X - 1, x1); y1 = Math.min(w.Y - 1, y1); z1 = Math.min(w.Z - 1, z1);
+    for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0, i = x0 + w.X * (z + w.Z * y); x <= x1; x++, i++) { T[i * 4] = e(A[i * 3]); T[i * 4 + 1] = e(A[i * 3 + 1]); T[i * 4 + 2] = e(A[i * 3 + 2]); }
+  }
+
+  // 某個位置（公尺）的燈光顏色，寫進 out（THREE.Color）
+  at3(x, y, z, out) {
+    const w = this.w, bx = Math.floor(x / BS), by = Math.floor(y / BS), bz = Math.floor(z / BS);
+    if (!w.inb(bx, by, bz)) return out.setRGB(0, 0, 0);
+    const i = (bx + w.X * (bz + w.Z * by)) * 3; return out.setRGB(Math.min(GMAX, this.acc[i]), Math.min(GMAX, this.acc[i + 1]), Math.min(GMAX, this.acc[i + 2]));
+  }
+}
+// 著色器裡把貼圖的值還原成亮度
+export const GLOW_GLSL = 'vec3 glowAt(sampler3D t, vec3 p, vec3 sz) { vec3 g = texture(t, p.xzy / sz).rgb; return g * g * 4.; }';

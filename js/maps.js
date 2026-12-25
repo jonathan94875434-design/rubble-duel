@@ -710,21 +710,21 @@ export const MAPS = {
   plaza: {
     name: '廢墟廣場', desc: '開闊場地，中央兩層塔與角落高台；外圍兩座三層鐘樓廢墟、破房子和燒掉的公車',
     build: buildPlazaV2, size: SMALL, ed: PLAZA0,
-    env: 'golden', ground: GP * BS,
+    env: 'dusk', ground: GP * BS,
     spawns: PLAZA0.spawns.map(sh),
     pickups: PLAZA0.pickups.map(sh),
   },
   lanes: {
     name: '三線街區', desc: '長巷、中路、隧道三條路線，中路底下有地下道；外圍有三層公寓的後巷、停車場和鐵道貨車廂',
     build: buildLanesV2, size: SMALL, ed: LANES0,
-    env: 'noon', ground: GL * BS,
+    env: 'sunset', ground: GL * BS,
     spawns: LANES0.spawns.map(sh),
     pickups: LANES0.pickups.map(sh),
   },
   yard: {
     name: '貨櫃碼頭', desc: '立體、考驗跳箱子的身法；外圍有起重機塔（吊臂走得出去）、倉庫和成排的貨櫃',
     build: buildYardV2, size: SMALL, ed: YARD0,
-    env: 'overcast', ground: GY * BS,
+    env: 'blue', ground: GY * BS,
     spawns: YARD0.spawns.map(sh),
     pickups: YARD0.pickups.map(sh),
   },
@@ -772,7 +772,7 @@ export const MAPS = {
   dust: {
     name: '沙城兩路', desc: '西邊又長又直的 A 長街、東邊有屋頂會轉彎的 B 地道，中間是露天中庭（有噴泉和二樓迴廊），四個門通到各處',
     build: buildDust, size: DESERT,
-    env: 'noon', ground: GD * BS,
+    env: 'desert', ground: GD * BS,
     spawns: [
       { x: m(63), y: GD * BS, z: m(6), yaw: Math.PI },
       { x: m(64), y: GD * BS, z: m(121), yaw: 0 },
@@ -789,7 +789,7 @@ export const MAPS = {
   site: {
     name: '施工大樓', desc: '混戰專用（64×64 公尺）：還沒蓋完的大樓，三層樓加屋頂；中間天井有塔吊，四個角落各一間出生房間，外牆有鷹架',
     build: buildSite, size: SITE,
-    env: 'noon', ground: GS * BS,
+    env: 'dusk', ground: GS * BS, amb: 0.34,                                // 幾乎都在室內 → 沒有燈的地方也要看得到人
     storm: { x: 32, z: 32, r: 9 },                                         // 混戰的毒圈收在中間 9 公尺以內
     // 四個角落的出生房間，都面向中間；前兩個是對角（1 對 1 也能玩這張）
     spawns: [

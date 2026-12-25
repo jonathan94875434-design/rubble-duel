@@ -178,18 +178,16 @@ M plaster(vec2 uv) {
   float n = fbm(uv, vec2(4.)), g = fbm(uv + .3, vec2(72.)), st = fbm(uv + .6, vec2(28., 2.));
   float rd = abs(fbm(uv + .21, vec2(5.)) - .5) * 2.;
   float crack = (1. - smoothstep(0., .02, rd)) * smoothstep(.5, .66, fbm(uv + .15, vec2(3.)));
-  float flake = smoothstep(.72, .76, fbm(uv + .77, vec2(6.)));   // 灰泥剝落，露出底下的磚
-  M b = brick(uv);
   vec3 c = vec3(.74, .70, .62) * (.82 + .25 * n) * (.9 + .15 * g);
   c *= 1. - .25 * smoothstep(.5, .85, st);
-  c = mix(c, c * .45, crack); c = mix(c, b.c * .9, flake);
-  return M(c, mix(.75 + .12 * g - .5 * crack, b.h * .6, flake), .9, 0., .008);
+  c = mix(c, c * .45, crack);                               // 剝落露出磚的地方由 world.js 的著色器用世界座標疊上去
+  return M(c, .75 + .12 * g - .5 * crack, .9, 0., .008);
 }
 
 M grass(vec2 uv) {
   float n = fbm(uv, vec2(5.)), g = fbm(uv + .3, vec2(128.)), bl = fbm(uv + .6, vec2(160., 40.));
   float d = smoothstep(.6, .8, fbm(uv + .8, vec2(6.)));       // 禿掉露出土的地方
-  vec3 c = mix(vec3(.10, .17, .05), vec3(.24, .31, .10), n * .5 + g * .5) * (.75 + .5 * bl);
+  vec3 c = mix(vec3(.12, .15, .055), vec3(.27, .29, .11), n * .5 + g * .5) * (.75 + .5 * bl);
   c = mix(c, vec3(.26, .21, .13) * (.8 + .4 * g), d * .35);
   return M(c, .4 + .5 * g * (1. - d * .5), .95, 0., .015);
 }

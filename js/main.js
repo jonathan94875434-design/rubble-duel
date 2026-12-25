@@ -17,8 +17,11 @@ import { WEAPONS, GEAR, NADE_IDS, FREE_NADES, validLoadout, loadoutCost, itemNam
 import { DEFAULT_BINDS, loadBinds } from './binds.js';
 import { MAPS, decodeMap, registerCustom, loadSavedMaps } from './maps.js';
 import { clamp, lerp, r3, roomCode, store } from './util.js';
-import { Environment } from './env.js';
+import { Environment, ENVS } from './env.js';
 import { Post, QUALITY } from './post.js';
+import { Backdrop, BACKDROP_OF } from './backdrop.js';
+import { Decor } from './decor.js';
+import { Ambience } from './ambience.js';
 import { buildBlockTextures } from './textures.js';
 import { skyLitTree } from './skylit.js';
 import { Replay } from './replay.js';
@@ -100,6 +103,8 @@ class Game {
     this._initRender();
     this.world = new World(this.scene);
     this.fx = new FX(this.scene, this.world);
+    this.fx.onBoom = (x, y, z, r) => this.post.shock(x, y, z, r); this.fx.sunDir = this.env.sunDir;
+    this.backdrop = new Backdrop(this.scene); this.decor = new Decor(this.scene, this.world, this.fx); this.air = new Ambience(this.scene, this.world);   // 遠景、燈光裝飾、空氣裡飄的東西（都只是畫面）
     this.sfx = new Sfx(); this.sfx.vol = this.settings.vol;
     for (const k of SFX_OPTIONAL) if (typeof this.sfx[k] !== 'function') this.sfx[k] = () => {};
     this.view = new ViewModel();
@@ -165,13 +170,14 @@ class Game {
     const id = QUALITY[this.settings.quality] ? this.settings.quality : this.autoQ, Q = this.Q = QUALITY[id];
     this.qualityId = id;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, Q.pr));
-    this.env.setShadows(Q.shadow);
+    this.env.setShadows(Q.shadow); this.post.wantRays = Q.rays;
     if (!this.tex || this.tex.size !== Q.tex) {
       const old = this.tex;
       this.tex = buildBlockTextures(this.renderer, Q.tex); this.world.setTextures(this.tex);
       if (old) old.dispose();
     }
     this._resize();
+    if (this.envDef) this._scenery();
   }
 
   // 換地圖：重建地形，天氣跟著換
@@ -190,12 +196,22 @@ class Game {
   applyEnvDef(envId, groundY) {
     const d = this.envDef = this.env.apply(envId, groundY);
     this.renderer.toneMappingExposure = d.expo;
-    this.post.setGrade(d.sat, d.tint);
-    this.world.U.uSkyMin.value = d.amb;
+    this.post.setGrade(d, this.env.discDir);
+    { const M = MAPS[this.world.mapId]; this.world.U.uSkyMin.value = Math.max(d.amb, (M && M.amb) || 0); }
     // 煙塵粒子用的大概光色：天空光 + 一點太陽
     this.fxLight.copy(this.env.hemi.color).multiplyScalar(d.hemiI * 0.3).add(_c1.copy(this.env.sun.color).multiplyScalar(d.sunI * 0.1));
     if (this.view.setEnv) this.view.setEnv({ sunDir: this.env.sunDir, sunColor: this.env.sun.color, sunIntensity: d.sunI, skyColor: this.env.hemi.color, groundColor: this.env.hemi.groundColor, ambient: d.hemiI, envMap: this.scene.environment });
     this.sfx.setEnv({ reverb: d.reverb, size: 1.2 + d.reverb * 2 });
+    this.world.U.uWet.value = this.Q.deco ? d.wet : 0; this.world.U.uWallT.value.set(...(d.wt || [1, 1, 1]));
+    this.groundY = groundY; this.envId = ENVS[envId] ? envId : 'golden';
+    this._scenery();
+  }
+  // 遠景、燈光、飄浮粒子：跟著地圖、天氣、畫質重擺。編輯地圖時不擺燈（方塊一直在變）
+  _scenery() {
+    const w = this.world, M = MAPS[w.mapId], d = this.envDef, h = (w.X * BS) / 2, Q = this.Q, ed = this.editor && this.editor.on;
+    this.backdrop.apply(Q.back ? (!ed && M && M.bg) || BACKDROP_OF[this.envId] : '', h, (w.Z * BS) / 2, h, this.groundY, d);
+    this.decor.build(Math.round(this.groundY / BS), d, Q.deco && !ed, ((M && M.bg) || BACKDROP_OF[this.envId]) !== 'forest');
+    this.air.apply(d.air, Q.air, this.groundY, d);
   }
 
   _resize() {
@@ -1396,7 +1412,8 @@ class Game {
     this.voice.poll(now);
 
     this.env.update(dt, cam.position);
-    this.world.light.update(now);
+    this.world.light.update(now); this.world.glow.update(now);
+    this.decor.update(dt); this.backdrop.update(now * 0.001); this.air.update(dt, cam, this.viewH || innerHeight);
     this.post.render(this.scene, cam, inRound && showView ? this.view : null, dt, alive && inRound && !this.kc ? clamp(1 - meS.hp / 30, 0, 1) : 0);
   }
 }

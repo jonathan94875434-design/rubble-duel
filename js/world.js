@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BS, WORLD, CHUNK } from './config.js';
 import { MAPS } from './maps.js';
 import { TEX } from './textures.js';
-import { SkyLight } from './light.js';
+import { SkyLight, GlowLight, GLOW_GLSL } from './light.js';
 
 export const B = {
   AIR: 0, BEDROCK: 1, GROUND: 2, CONCRETE: 3, BRICK: 4, WOOD: 5, METAL: 6, WALL: 7, CONT_R: 8, CONT_B: 9, CONT_Y: 10, SAND: 11, SANDGROUND: 12, PLASTER: 13, ROCK: 14,
@@ -54,7 +54,7 @@ const FACES = [
 export class World {
   constructor(scene) {
     // 著色器要用的共用參數：材質貼圖（之後由 setTextures 塞進來）、天光、室內最低亮度
-    this.U = { tAlb: { value: null }, tNrm: { value: null }, tSky: { value: null }, uSkyMin: { value: 0.22 }, uWorld: { value: null } };
+    this.U = { tAlb: { value: null }, tNrm: { value: null }, tSky: { value: null }, tGlow: { value: null }, uSkyMin: { value: 0.22 }, uWorld: { value: null }, uWet: { value: 0 }, uWallT: { value: new THREE.Vector3(1, 1, 1) } };
     this.material = this._mkMaterial();
     this.group = new THREE.Group();
     scene.add(this.group);
@@ -76,8 +76,8 @@ export class World {
     const n = X * Y * Z;
     this.types = new Uint8Array(n);
     this.hp = new Float32Array(n);
-    if (this.light) this.light.tex.dispose();
-    this.light = new SkyLight(this);
+    if (this.light) { this.light.tex.dispose(); this.glow.tex.dispose(); }
+    this.light = new SkyLight(this); this.glow = new GlowLight(this); this.U.tGlow.value = this.glow.tex;
     this.U.tSky.value = this.light.tex; this.U.uWorld.value = this.light.size;
     for (const c of this.chunks) { this.group.remove(c.mesh); c.mesh.geometry.dispose(); }
     this.ncx = Math.ceil(X / CHUNK); this.ncy = Math.ceil(Y / CHUNK); this.ncz = Math.ceil(Z / CHUNK);
@@ -191,6 +191,7 @@ export class World {
 
   _mark(x, y, z, neighbors) {
     if (!neighbors) { this._markCell(x, y, z); return; }
+    this.glow.touch(x, y, z);
     // 環境光遮蔽會看斜對角，所以邊界上的方塊要連鄰近區塊一起重建
     for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) this._markCell(x + dx, y + dy, z + dz);
   }
@@ -211,9 +212,10 @@ export class World {
   // 標準的 PBR 材質，再把幾段著色器換掉：
   //   貼圖 → 用世界座標去查陣列貼圖（每個面依法線方向選兩個軸當 UV）
   //   法線 → 貼圖裡的凹凸轉到世界座標
-  //   環境光 → 乘上天光（室內比較暗）和轉角的遮蔽
+  //   環境光 → 乘上天光（室內比較暗）和轉角的遮蔽，再加上附近燈光的顏色
+  //   地面 → 下過雨的天氣會有積水（uWet），映出天空和旁邊的燈
   _mkMaterial() {
-    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, shadowSide: THREE.DoubleSide });   // 兩面都投影：只畫背面的話，牆角和天花板邊緣會漏出一條陽光
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.U);
       sh.vertexShader = sh.vertexShader
@@ -221,9 +223,10 @@ export class World {
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAux = aux; vWp = position; vWn = normal;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-uniform sampler2DArray tAlb; uniform sampler2DArray tNrm; uniform highp sampler3D tSky; uniform float uSkyMin; uniform vec3 uWorld;
+uniform sampler2DArray tAlb; uniform sampler2DArray tNrm; uniform highp sampler3D tSky; uniform highp sampler3D tGlow; uniform float uSkyMin; uniform float uWet; uniform vec3 uWorld; uniform vec3 uWallT;
 varying vec3 vAux; varying vec3 vWp; varying vec3 vWn;
-vec4 gTexN; float gSky;
+vec4 gTexN; float gSky; float gPud; vec3 gWN;
+${GLOW_GLSL}
 float wh31(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float wvn(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(mix(wh31(i), wh31(i + vec3(1., 0., 0.)), f.x), mix(wh31(i + vec3(0., 1., 0.)), wh31(i + vec3(1., 1., 0.)), f.x), f.y),
@@ -234,25 +237,47 @@ vec2 tuv = (wan.y > .5 ? vWp.xz : (wan.x > .5 ? vWp.zy : vWp.xy)) * .5;
 float lay = floor(vAux.x + .5);
 vec3 alb = texture(tAlb, vec3(tuv, lay)).rgb;
 gTexN = texture(tNrm, vec3(tuv, lay));
-alb *= .86 + .28 * wvn(vWp * .23) ;                                   // 大範圍的深淺變化，蓋掉貼圖每 2 公尺重複一次的感覺
+if (lay == ${TEX.PLASTER}.) {                                           // 灰泥剝落露出磚：位置用世界座標決定，不會每 2 公尺重複一次
+  float fk = wvn(vWp * .62 + 4.) * .62 + wvn(vWp * 2.3) * .26 + wvn(vWp * 8.) * .12, fl = smoothstep(.635, .65, fk);
+  vec3 bk = vec3(tuv, ${TEX.BRICK}.);
+  alb = mix(alb * (1. - .35 * smoothstep(.60, .635, fk) * (1. - fl)), texture(tAlb, bk).rgb * .85, fl); gTexN = mix(gTexN, texture(tNrm, bk), fl);
+}
+if (lay == ${TEX.WALL}.) alb *= uWallT;                               // 外圍牆的顏色跟著天氣（沙漠偏黃、森林偏石頭色）
+{ float wv = wvn(vWp * .23); alb *= (.80 + .40 * wv) * mix(vec3(1.05, 1., .94), vec3(.95, 1., 1.05), wv); }
+alb *= .80 + .20 * smoothstep(.45, .95, vAux.z);                       // 牆角、地面邊緣積的髒汙
+                                  // 大範圍的深淺變化，蓋掉貼圖每 2 公尺重複一次的感覺
 if (vAux.y > .25) {                                                    // 被打傷：疊裂痕、整塊變暗
   vec2 ck = texture(tAlb, vec3(tuv * 2., ${TEX.CRACK}.)).rg;
   alb *= (1. - .75 * (vAux.y > .75 ? ck.g : ck.r)) * (vAux.y > .75 ? .78 : .9);
 }
 diffuseColor.rgb *= alb;
-gSky = texture(tSky, (vWp + vWn * .3).xzy / uWorld).r * 17.;`)
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * gTexN.b;')
+gSky = texture(tSky, (vWp + vWn * .3).xzy / uWorld).r * 17.;
+gPud = 0.;
+if (uWet > 0. && vWn.y > .5 && gSky > .85 && lay != ${TEX.GRASS}. && lay != ${TEX.SAND}. && lay != ${TEX.WOOD}.) {
+  float pn = wvn(vec3(vWp.x, 0., vWp.z) * .5 + 2.) * .66 + wvn(vec3(vWp.x, 0., vWp.z) * 1.7) * .26 + wvn(vec3(vWp.x, 0., vWp.z) * 6.) * .08;
+  gPud = smoothstep(.74 - uWet * .17, .79 - uWet * .17, pn); diffuseColor.rgb *= mix(1. - .25 * uWet, .38, gPud);
+}`)
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness * gTexN.b * (vWn.y > .5 ? 1. - .22 * uWet : 1.), .05, smoothstep(.55, .9, gPud));')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = gTexN.a;')
         .replace('#include <normal_fragment_maps>', `
 vec3 tT = wan.y > .5 ? vec3(1., 0., 0.) : (wan.x > .5 ? vec3(0., 0., 1.) : vec3(1., 0., 0.));
 vec3 tB = wan.y > .5 ? vec3(0., 0., 1.) : vec3(0., 1., 0.);
-vec2 nxy = gTexN.rg * 2. - 1.;
-normal = normalize((viewMatrix * vec4(normalize(tT * nxy.x + tB * nxy.y + vWn * sqrt(max(0., 1. - dot(nxy, nxy)))), 0.)).xyz);`)
+vec2 nxy = (gTexN.rg * 2. - 1.) * (1. - smoothstep(.2, .7, gPud) * .97);
+gWN = normalize(tT * nxy.x + tB * nxy.y + vWn * sqrt(max(0., 1. - dot(nxy, nxy))));
+normal = normalize((viewMatrix * vec4(gWN, 0.)).xyz);`)
         .replace('#include <aomap_fragment>', `
 float skyV = mix(uSkyMin, 1., gSky * gSky);
 reflectedLight.indirectDiffuse *= vAux.z * skyV;
 reflectedLight.indirectSpecular *= vAux.z * skyV;
-reflectedLight.directDiffuse *= mix(1., vAux.z, .35);`);
+reflectedLight.directDiffuse *= mix(1., vAux.z, .35);
+vec3 gl = glowAt(tGlow, vWp + vWn * .22 + gWN * .4, uWorld);
+reflectedLight.indirectDiffuse += gl * diffuseColor.rgb * vAux.z * .8;
+reflectedLight.directSpecular *= 1. - .92 * smoothstep(.02, .35, gPud) * (1. - smoothstep(.88, 1., gPud));   // 水窪邊緣半乾半濕，太陽反光會糊成一圈白邊 → 壓掉
+if (gPud > .01) {                                                      // 積水映出附近的燈
+  vec3 vd = normalize(vWp - cameraPosition), rd = reflect(vd, vec3(0., 1., 0.));
+  float fr = .06 + .94 * pow(1. - clamp(rd.y, 0., 1.), 4.);
+  reflectedLight.indirectSpecular += (glowAt(tGlow, vWp + rd * 1.4, uWorld) + glowAt(tGlow, vWp + rd * 3.2, uWorld)) * gPud * fr * .8;
+}`);
     };
     return m;
   }

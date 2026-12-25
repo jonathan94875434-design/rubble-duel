@@ -17,6 +17,7 @@
     "rogue:peer": "node rogue-duel.mjs shots peer",
     "horde": "node horde.mjs shots",
     "horde:peer": "node horde.mjs shots peer",
+    "look": "node look.mjs shots",
     "audio": "node audio-check.mjs"
   },
   "devDependencies": {
