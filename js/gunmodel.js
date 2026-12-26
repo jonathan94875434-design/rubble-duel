@@ -99,6 +99,9 @@ const glowM = (c) => M('glow:' + c, { color: 0x000000, emissive: c, emissiveInte
 const FIN = {
   sand: [0.1, 0.74, 0.7], snow: [0.05, 0.62, 0.8], carbon: [0.55, 0.34, 1.7, 'weave'], crimson: [0.75, 0.36, 0.26],
   gold: [1, 0.24, 0.72], neon: [0.6, 0.4, 0.62], toxic: [0.3, 0.56, 0.62],
+  // 雙色塗裝：第五格是護木／托自己的 [顏色, 金屬度, 粗糙度]，irid = 珠光（顏色隨角度變）的膜厚範圍
+  onyx: [0.7, 0.3, 1, null, { furn: [0xe6ac3e, 1, 0.24] }], lacquer: [0.25, 0.2, 1, null, { furn: [0x2b2a31, 0.35, 0.24] }],
+  pearl: [0.45, 0.22, 1, null, { furn: [0xd9a08c, 0.95, 0.26], irid: [180, 420] }], aurora: [0.9, 0.2, 1, null, { furn: [0x35305c, 0.7, 0.28], irid: [260, 620] }],
 };
 // 太黑的原廠色提亮到「深灰」：純黑的槍在陰影裡只剩一塊剪影，看不出造型
 const lift = (hex) => { const c = new THREE.Color(hex), m = Math.max(c.r, c.g, c.b); if (m < 0.085) c.multiplyScalar(0.085 / Math.max(m, 1e-3)); return c; };
@@ -116,6 +119,10 @@ function look(def, wskin) {
     return { body: pbr(`p:${b}`, lift(b[0]), Math.min(b[1], 0.62), b[2]), furn: f[1] === 'wood' ? wood(f[0]) : pbr(`p:${f}`, lift(f[0]), f[1], f[2]), glow };
   }
   const f = FIN[wskin] || [0.3, 0.55, 0.7], map = f[3] ? weaveTex() : null;
+  if (f[4]) {
+    const X = f[4], ir = X.irid ? { iridescence: 1, iridescenceIOR: 1.7, iridescenceThicknessRange: X.irid } : null;
+    return { body: paint(`sk:${wskin}:b`, { color: c, metalness: f[0], roughness: f[1], roughnessMap: noiseTex(), ...ir }, 0.14), furn: paint(`sk:${wskin}:f`, { color: X.furn[0], metalness: X.furn[1], roughness: X.furn[2], roughnessMap: noiseTex(), ...ir }, 0.1), glow };
+  }
   return {
     body: wskin === 'sand' || wskin === 'snow' ? pbr(`sk:${wskin}:b`, c, f[0], f[1], { map }) : paint(`sk:${wskin}:b`, { color: c, metalness: f[0], roughness: f[1], roughnessMap: noiseTex(), map }, wskin === 'carbon' ? 0.05 : 0.2),   // 沙色、雪地是霧面漆
     furn: pbr(`sk:${wskin}:f`, new THREE.Color(c).multiplyScalar(f[2]), f[0] * 0.7, Math.min(1, f[1] + 0.14), { map }),

@@ -23,6 +23,9 @@ import { Scatter } from './scatter.js';
 import { Backdrop, BACKDROP_OF } from './backdrop.js';
 import { Decor } from './decor.js';
 import { Ambience } from './ambience.js';
+import { WaterView } from './water.js';
+import { Nature } from './nature.js';
+import { Weather } from './weather.js';
 import { buildBlockTextures, loadPhotoTextures } from './textures.js';
 import { skyLitTree } from './skylit.js';
 import { Replay } from './replay.js';
@@ -106,7 +109,7 @@ class Game {
     this.fx = new FX(this.scene, this.world);
     this.post.world = this.world.U; this.world.U.uSkyL.value = this.env.lit.uSky.value; this.world.U.uGndL.value = this.env.lit.uGndC.value; this.post.smokes = this.fx.clouds; this.post.lit = this.env.lit;   // 積水反射、接觸陰影要拿上一格的畫面
     this.fx.onBoom = (x, y, z, r) => this.post.shock(x, y, z, r); this.fx.sunDir = this.env.sunDir;
-    this.backdrop = new Backdrop(this.scene, this.world.U, this.env); this.decor = new Decor(this.scene, this.world, this.fx); this.air = new Ambience(this.scene, this.world); this.scatter = new Scatter(this.scene, this.world, this.env);   // 遠景、燈光裝飾、空氣裡飄的東西（都只是畫面）
+    this.backdrop = new Backdrop(this.scene, this.world.U, this.env); this.decor = new Decor(this.scene, this.world, this.fx); this.air = new Ambience(this.scene, this.world); this.scatter = new Scatter(this.scene, this.world, this.env); this.water = new WaterView(this.scene, this.world, this.env); this.nature = new Nature(this.scene, this.world, this.env, this.fx); this.weather = new Weather(this); this.nature.onFall = (x, y, z, c, sp) => { this.fx.leaves(x, y + 4.5, z, 1.8, sp === 'dead' ? 6 : 34, sp === 'pine' ? [0.05, 0.11, 0.04] : undefined); if (this.sfx.treeFall) this.sfx.treeFall(this.camera.position.distanceTo(_v1.set(x, y + 2, z)), this.panOf(x, z)); };   // 遠景、燈光裝飾、空氣裡飄的東西（都只是畫面）
     this.sfx = new Sfx(); this.sfx.vol = this.settings.vol;
     for (const k of SFX_OPTIONAL) if (typeof this.sfx[k] !== 'function') this.sfx[k] = () => {};
     this.view = new ViewModel();
@@ -206,27 +209,30 @@ class Game {
     this.envSize = this.world.sizeRev; const w = this.world;
     this.env.setBounds(new THREE.Vector3((w.X * BS) / 2, 0, (w.Z * BS) / 2), (w.X * BS) / 2);
   }
-  _applyEnv() { const m = MAPS[this.world.mapId]; if (m) this.applyEnvDef(m.env, m.ground || 0); }
+  _applyEnv() { const m = MAPS[this.world.mapId]; if (!m) return; this.weather.use(false); this.applyEnvDef(m.env, m.ground || 0); this.weather.use(!!m.wx && !(this.editor && this.editor.on)); }
   applyEnvDef(envId, groundY) {
-    const d = this.envDef = this.env.apply(envId, groundY); this.world.U.uSunW.value.copy(this.env.sunDir); this.world.U.uRain.value = d.air === 'rain' ? 1 : 0;
-    this.renderer.toneMappingExposure = d.expo;
-    this.post.setGrade(d, this.env.discDir, this.env.sun, groundY);
-    { const M = MAPS[this.world.mapId]; this.world.U.uSkyMin.value = Math.max(d.amb, (M && M.amb) || 0); }
-    // 煙塵粒子用的大概光色：天空光 + 一點太陽
-    this.fxLight.copy(this.env.hemi.color).multiplyScalar(d.hemiI * 0.3).add(_c1.copy(this.env.sun.color).multiplyScalar(d.sunI * 0.1));
-    if (this.view.setEnv) this.view.setEnv({ sunDir: this.env.sunDir, sunColor: this.env.sun.color, sunIntensity: d.sunI, skyColor: this.env.hemi.color, groundColor: this.env.hemi.groundColor, ambient: d.hemiI * (this.env.photoOn ? 0.14 : 1), envMap: this.scene.environment });
-    this.env.onSky = () => { if (this.view.setEnv) this.view.setEnv({ envMap: this.scene.environment, ambient: this.envDef.hemiI * (this.env.photoOn ? 0.14 : 1) }); };
+    const d = this.envDef = this.env.apply(envId, groundY); this.world.U.uRain.value = d.air === 'rain' ? 1 : 0; this.groundY = groundY;
+    this._applyLook(d); this.post.fresh = true;
+    this.env.onSky = () => { this.weather.key = ''; if (this.view.setEnv) this.view.setEnv({ envMap: this.scene.environment, ambient: this.envDef.hemiI * (this.env.photoOn ? 0.14 : 1) }); };
     this.sfx.setEnv({ reverb: d.reverb, size: 1.2 + d.reverb * 2 });
     this.world.U.uWet.value = this.Q.deco ? d.wet : 0; this.world.U.uWallT.value.set(...(d.wt || [1, 1, 1]));
-    this.groundY = groundY; this.envId = ENVS[envId] ? envId : 'golden';
+    this.envId = ENVS[envId] ? envId : 'golden';
     this._scenery();
+  }
+  // 曝光、調色、槍和煙塵的光色。會變的天氣（weather.js）每次變一點就呼叫一次；gate = 陽光剩幾成
+  _applyLook(d, gate = 1, bake = true) {
+    this.world.U.uSunW.value.copy(this.env.sunDir); this.renderer.toneMappingExposure = d.expo; const fr = this.post.fresh; this.post.setGrade(d, this.env.discDir, this.env.sun, this.groundY); this.post.fresh = fr; this.post.sunI = d.sunI * gate;
+    { const M = MAPS[this.world.mapId]; this.world.U.uSkyMin.value = Math.max(d.amb, (M && M.amb) || 0); }
+    // 煙塵粒子用的大概光色：天空光 + 一點太陽
+    this.fxLight.copy(this.env.hemi.color).multiplyScalar(d.hemiI * 0.3).add(_c1.copy(this.env.sun.color).multiplyScalar(d.sunI * gate * 0.1));
+    if (this.view.setEnv) this.view.setEnv({ sunDir: this.env.sunDir, sunColor: this.env.sun.color, sunIntensity: d.sunI * gate, skyColor: this.env.hemi.color, groundColor: this.env.hemi.groundColor, ambient: d.hemiI * (this.env.photoOn ? 0.14 : 1), envMap: this.scene.environment });
   }
   // 遠景、燈光、飄浮粒子：跟著地圖、天氣、畫質重擺。編輯地圖時不擺燈（方塊一直在變）
   _scenery() {
-    const w = this.world, M = MAPS[w.mapId], d = this.envDef, h = (w.X * BS) / 2, Q = this.Q, ed = this.editor && this.editor.on;
+    const w = this.world, M = MAPS[w.mapId], d = M && M.wx ? { ...this.envDef, eve: 1, lamp: [1, 0.68, 0.38] } : this.envDef, h = (w.X * BS) / 2, Q = this.Q, ed = this.editor && this.editor.on;
     this.backdrop.apply(Q.back ? (!ed && M && M.bg) || BACKDROP_OF[this.envId] : '', h, (w.Z * BS) / 2, h, this.groundY, d);
-    this.decor.build(Math.round(this.groundY / BS), d, Q.deco && !ed, ((M && M.bg) || BACKDROP_OF[this.envId]) !== 'forest');
-    this.air.apply(d.air, Q.air, this.groundY, d); this.scatter.apply(Q.scat | 0, d.air === 'leaves');
+    this.decor.build(Math.round(this.groundY / BS), d, Q.deco && !ed, ((M && M.bg) || BACKDROP_OF[this.envId]) !== 'forest' && !(M && M.wx));
+    this.air.apply(d.air, Q.air, this.groundY, d); this.scatter.apply(Q.scat | 0, d.air === 'leaves'); this.nature.apply(ed ? 0 : Q.scat | 0, !!(M && M.life));
   }
 
   _resize() {
@@ -750,7 +756,7 @@ class Game {
       if (inR && wasAlive && !opp.al && r.die) {             // 對手倒下：往遠離我的方向倒
         const p = this.player.pos, rp = r.pos; r.die(rp.x - p.x, rp.z - p.z);
       } else if (r.alive && r.dead && r.revive) { r.revive(); r.clearBuffer(); }
-      r.group.visible = inR && (opp.al || !!r.dead) && !this.kc;
+      r.group.visible = inR && (opp.al || !!r.dead) && !this.kc && !(opp.al && !ffa && this.skills.oppCloaked());
     }
     for (let i = 0; i < this.pickMeshes.length; i++) this.pickMeshes[i].visible = inR && !!gs.pk[i];
     this.hud.onState(gs);
@@ -841,7 +847,7 @@ class Game {
     this.deathT = 0; this.shake = 0; this.landDip = 0; this.roll = 0; this.rStep = 0;
     this.lastCount = -1; this.keys = {}; this.mouse.l = this.mouse.r = false;
     this.hud.show(null); this.hud.showHud(true); this.hud.clearBanner(); this.hud.clearFlash(); this.hud.report(null);
-    this.sfx.ambient(this.envDef ? this.envDef.ambient : null);
+    if (this.weather.on) { this.weather.start(gs.round, gs.phase === 'playing' ? Math.max(0, (gs.set.roundTime || 120) - gs.tLeft / 1000) : 0); this.weather.am = ''; } else this.sfx.ambient(this.envDef ? this.envDef.ambient : null);
     // 先把這一局會用到的槍聲算好，第一槍才不會頓一下
     if (this.sfx.preload) this.sfx.preload([meS.lo.p, meS.lo.s, ...opps.flatMap((o) => [o.lo.p, o.lo.s]), this.wsel.p, this.wsel.s].filter((id) => WEAPONS[id]).map((id) => WEAPONS[id].snd));
     this.requestLock();
@@ -1187,7 +1193,15 @@ class Game {
   }
 
   // 腳下踩的是什麼材質（腳步聲用）
-  surfaceAt(x, y, z) { const t = this.world.get(Math.floor(x / BS), Math.floor((y - 0.05) / BS), Math.floor(z / BS)); return t && BLOCK[t] ? BLOCK[t].surf : 'concrete'; }
+  surfaceAt(x, y, z) { if (this.world.wade(x, y, z) > 0.06) return 'water'; const t = this.world.get(Math.floor(x / BS), Math.floor((y - 0.05) / BS), Math.floor(z / BS)); return t && BLOCK[t] ? BLOCK[t].surf : 'concrete'; }
+
+  // 靠近河、瀑布時聽得到水聲，有左右方向（每 0.2 秒更新一次）
+  _waterSound(now, cam) {
+    const w = this.world; if (!w.hasWater || now < (this._wsAt || 0)) return; this._wsAt = now + 200; const px = cam.position.x, pz = cam.position.z, X = Math.floor(px / BS), Z = Math.floor(pz / BS); let bd = 1e9, bx = 0, bz = 0;
+    for (let z = Z - 24; z <= Z + 24; z += 2) for (let x = X - 24; x <= X + 24; x += 2) { if (x < 0 || z < 0 || x >= w.X || z >= w.Z || !(w.wl[x + z * w.X] > 0)) continue; const d = (x - X) ** 2 + (z - Z) ** 2; if (d < bd) { bd = d; bx = x * BS; bz = z * BS; } }
+    const d = Math.sqrt(bd) * BS; this.sfx.loop('river', 'river', d < 12 ? 0.42 * (1 - d / 12) ** 1.5 : 0, d < 1.5 ? 0 : this.panOf(bx, bz));
+    w.falls.forEach((f, i) => { const D = Math.hypot(f.x - px, f.z - pz); this.sfx.loop('falls' + i, 'falls', D < 34 ? 0.85 * (1 - D / 34) ** 2 : 0, this.panOf(f.x, f.z)); });
+  }
 
   // ───────── 主迴圈 ─────────
   loop() {
@@ -1212,9 +1226,9 @@ class Game {
         p.update(dt, { f: mf, r: mr, jump: canMove && this.held('jump') && !this.skills.frozen(), crouch: canMove && this.held('crouch'), speed: (w ? w.def.move : 1) * cb.mods.speed * lerp(1, 0.6, cb.ads) * this.skills.speedMul(meS), grav: cb.mods.grav });
         const surf = this.surfaceAt(p.pos.x, p.pos.y, p.pos.z);
         if (p.justJumped) this.sfx.jump();
-        if (p.justLanded) { this.sfx.land(surf); this.landDip = Math.min(0.24, p.landSpeed * 0.02); if (p.landSpeed > 7) this.fx.smoke(p.pos.x, p.pos.y + 0.05, p.pos.z, 2, 0.12); }
+        if (p.justLanded) { this.sfx.land(surf); if (p.wet > 0.06) { this.fx.splash(p.pos.x, p.pos.y + p.wet, p.pos.z, 1.4); this.world.ripple(p.pos.x, p.pos.z, 3); } this.landDip = Math.min(0.24, p.landSpeed * 0.02); if (p.landSpeed > 7) this.fx.smoke(p.pos.x, p.pos.y + 0.05, p.pos.z, 2, 0.12); }
         // 跑步才有腳步聲；瞄準走、蹲走是安靜的（對手也聽不到）
-        if (p.walkPhase - this.stepPhase > Math.PI) { this.stepPhase = p.walkPhase; this.world.ripple(p.pos.x, p.pos.z, 1); if (!p.crouched && p.speed2d() > PLAYER.STEP_SOUND_SPEED) this.sfx.step(surf); }
+        if (p.walkPhase - this.stepPhase > Math.PI) { this.stepPhase = p.walkPhase; this.world.ripple(p.pos.x, p.pos.z, 1); if (p.wet > 0.06 && p.speed2d() > 1.5) this.fx.splash(p.pos.x, p.pos.y + p.wet, p.pos.z, 0.5); if (!p.crouched && p.speed2d() > PLAYER.STEP_SOUND_SPEED) this.sfx.step(surf); }
       } else this.deathT = Math.min(1, this.deathT + dt * 2.2);
 
       // 被擊倒後過一下 → 開始擊殺回放
@@ -1389,11 +1403,11 @@ class Game {
       if (!rm.alive) continue;
       if (rm.grounded && !rm.crouched && rm.speed > PLAYER.STEP_SOUND_SPEED && !this.oppHas('ghost')) {
         rm._step = (rm._step || 0) + rm.speed * dt;
-        if (rm._step > 2.3) { rm._step = 0; this.world.ripple(rm.pos.x, rm.pos.z, 1); this.sfx.stepRemote(rm.pos.distanceTo(cam.position), this.panOf(rm.pos.x, rm.pos.z), this.surfaceAt(rm.pos.x, rm.pos.y, rm.pos.z)); }
+        if (rm._step > 2.3) { rm._step = 0; this.world.ripple(rm.pos.x, rm.pos.z, 1); { const wd = this.world.wade(rm.pos.x, rm.pos.y, rm.pos.z); if (wd > 0.06) this.fx.splash(rm.pos.x, rm.pos.y + wd, rm.pos.z, 0.5); } this.sfx.stepRemote(rm.pos.distanceTo(cam.position), this.panOf(rm.pos.x, rm.pos.z), this.surfaceAt(rm.pos.x, rm.pos.y, rm.pos.z)); }
       }
       if (rm.justLanded) this.sfx.landRemote(rm.pos.distanceTo(cam.position), this.panOf(rm.pos.x, rm.pos.z), this.surfaceAt(rm.pos.x, rm.pos.y, rm.pos.z));
     }
-    this.stormWall(now);
+    this.stormWall(now); if (inRound) this._waterSound(now, cam);
     this.fx.update(dt, cam, this.viewH || innerHeight, this.fxLight);
     this.world.update();
     const t = now * 0.001;
@@ -1430,7 +1444,7 @@ class Game {
     this.world.light.update(now); this.world.glow.update(now); this.world.tick(dt);
     { const H = this.post.heat; H.length = 0; for (const f of cb.fires) H.push({ x: f.x, y: f.y + 1.1, z: f.z, r: f.r * 1.25 }); for (const h of this.fx.heat()) H.push(h); }
     this.post.mblur = this.settings.mblur && inRound && !this.kc ? 0.3 * (1 - cb.ads) : 0;   // 開鏡瞄準時不模糊
-    this.decor.update(dt); this.backdrop.update(now * 0.001); this.scatter.update(dt, cam); this.air.update(dt, cam, this.viewH || innerHeight);
+    this.weather.update(dt); this.water.update(dt, this.fx, cam); this.nature.update(dt, this.day ?? 1, this.calm ?? 1, this.viewH || innerHeight); this.decor.update(dt); this.backdrop.update(now * 0.001); this.scatter.update(dt, cam); this.air.update(dt, cam, this.viewH || innerHeight);
     this.post.render(this.scene, cam, inRound && showView ? this.view : null, dt, alive && inRound && !this.kc ? clamp(1 - meS.hp / 30, 0, 1) : 0);
   }
 }

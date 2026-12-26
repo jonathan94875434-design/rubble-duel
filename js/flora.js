@@ -69,6 +69,12 @@ function oakGeo(seed, far) {                                      // 闊葉樹�
   }
   return b.done();
 }
+function deadGeo(seed) {                                          // 燒焦、沒有葉子的樹，約 7 公尺高
+  const b = new Builder(seed), top = V(b.r(-0.5, 0.5), 3.6, b.r(-0.5, 0.5)); b.limb(V(0, -0.3, 0), top, 0.30, 0.17, 8);
+  const grow = (p, d, L, r, n) => { const q = p.clone().addScaledVector(d, L); b.limb(p, q, r, r * 0.55, n > 1 ? 6 : 4); if (n <= 0) return; for (let i = 0; i < 2 + (b.r() > 0.6 ? 1 : 0); i++) grow(p.clone().lerp(q, b.r(0.55, 1)), d.clone().addScaledVector(rnd3(b), 0.85).add(V(0, 0.12, 0)).normalize(), L * b.r(0.55, 0.78), r * 0.5, n - 1); };
+  for (let i = 0; i < 5; i++) { const a = i * 1.35 + b.r(0, 0.5); grow(top.clone().lerp(V(0, 0, 0), i * 0.09), V(Math.cos(a) * 0.8, b.r(0.5, 1), Math.sin(a) * 0.8).normalize(), b.r(1.1, 1.7), 0.11, 3); }
+  return b.done();
+}
 function pineGeo(seed, far) {                                     // 雲杉，約 13 公尺高
   const b = new Builder(seed), H = 13, rows = far ? 9 : 19, lean = V(b.r(-0.3, 0.3), H, b.r(-0.3, 0.3)); b.limb(V(0, -0.3, 0), lean, 0.27, 0.03, 7);
   for (let i = 0; i < rows; i++) {
@@ -92,23 +98,24 @@ function palmGeo(seed) {                                          // 棕櫚，�
 
 const VERT = /* glsl */`
 attribute float aK; attribute vec4 aTint;
-varying vec2 vUv; varying vec3 vN, vW, vC; varying float vK, vIn; uniform float uTime;
+varying vec2 vUv; varying vec3 vN, vW, vC; varying float vK, vIn; uniform float uTime, uWind;
 #include <fog_pars_vertex>
 void main() {
   vUv = uv; vK = aK; vC = aTint.rgb; mat3 im = mat3(instanceMatrix); vN = normalize(im * normal); vec4 w = instanceMatrix * vec4(position, 1.);
   vIn = smoothstep(.2, 2.6, length(position.xz)) * .55 + .45 * smoothstep(1., 9., position.y);           // 樹冠裡面比較暗
-  float ph = aTint.w * 6.28 + w.x * .2; w.xz += (sin(uTime * 1.1 + ph + position.y * .25) * .010 + sin(uTime * 2.7 + ph * 2. + position.x) * .005 * aK) * position.y * vec2(1., .6);
+  float ph = aTint.w * 6.28 + w.x * .2; w.xz += (sin(uTime * 1.1 + ph + position.y * .25) * .010 + sin(uTime * 2.7 + ph * 2. + position.x) * .005 * aK) * position.y * (.6 + uWind * 2.6) * vec2(1., .6);
   vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
 }`;
 const FRAG = /* glsl */`
-uniform sampler2D tLeaf; uniform vec3 uSunDir, uSunCol, uSky, uGndC; varying vec2 vUv; varying vec3 vN, vW, vC; varying float vK, vIn;
+uniform sampler2D tLeaf; uniform vec3 uSunDir, uSunCol, uSky, uGndC; uniform float uSnow; varying vec2 vUv; varying vec3 vN, vW, vC; varying float vK, vIn;
 #include <fog_pars_fragment>
 void main() {
   vec4 t = texture2D(tLeaf, vUv); vec2 px = fwidth(vUv) * 1024.; float lod = log2(max(max(px.x, px.y), 1.));
   float a = vK > .5 ? t.a * (1. + lod * .12) : 1.; a = (a - .45) / max(fwidth(a), .0001) + .5; if (a < .3) discard;
   vec3 n = normalize(vN), V = normalize(vW - cameraPosition), c;
   if (vK > .5) c = t.rgb * vC * (.72 + .56 * fract(sin(dot(floor(vW * 1.3), vec3(12.99, 78.23, 37.7))) * 4375.5)); else c = t.rgb * vec3(.30, .24, .19) * .8;
+  c = mix(c, vec3(.78, .82, .88), uSnow * smoothstep(.05, .75, n.y + (t.g - .5) * .5) * .85);
   float nl = dot(n, uSunDir), wrap = vK > .5 ? clamp(nl * .75 + .25, 0., 1.) : max(nl, 0.);
   vec3 col = c * (uSunCol * wrap * (.35 + .65 * vIn) + mix(uGndC, uSky, n.y * .5 + .5) * (.30 + .70 * vIn));
   if (vK > .5) { float b = max(dot(V, uSunDir), 0.); col += c * vec3(1.25, 1.15, .45) * uSunCol * (pow(b, 3.) * .85 + .10) * (1. - max(nl, 0.)) * vIn; }   // 陽光從葉子背面透過來
@@ -120,14 +127,14 @@ void main() {
 
 // 一整片樹。list = [{ sp: 'oak'|'pine'|'palm', x, y, z, s 大小, ry, c: [r,g,b], far }]；同一種樹有三種長相輪流用
 const GEO = {};
-const geoOf = (sp, v, far) => GEO[sp + v + far] || (GEO[sp + v + far] = (sp === 'oak' ? oakGeo : sp === 'pine' ? pineGeo : palmGeo)(v * 17 + 3, far));
+const geoOf = (sp, v, far) => GEO[sp + v + far] || (GEO[sp + v + far] = (sp === 'oak' ? oakGeo : sp === 'pine' ? pineGeo : sp === 'dead' ? deadGeo : palmGeo)(v * 17 + 3, far));
 export class Flora {
   constructor(uniforms) {
-    this.mat = new THREE.ShaderMaterial({ uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...uniforms, tLeaf: { value: atlas() } }, vertexShader: VERT, fragmentShader: FRAG, fog: true, side: THREE.DoubleSide, alphaToCoverage: true });
+    this.mat = new THREE.ShaderMaterial({ uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uWind: { value: 0.15 }, uSnow: { value: 0 }, ...uniforms, tLeaf: { value: atlas() } }, vertexShader: VERT, fragmentShader: FRAG, fog: true, side: THREE.DoubleSide, alphaToCoverage: true });
     this.depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: atlas(), alphaTest: 0.35, side: THREE.DoubleSide });
   }
   build(group, list) {
-    const by = new Map(); list.forEach((t, i) => { const v = i % 3, k = t.sp + v + (t.far ? 1 : 0); if (!by.has(k)) by.set(k, { t, v, a: [] }); by.get(k).a.push(t); });
+    const by = new Map(); list.forEach((t, i) => { const v = t.v ?? i % 3, k = t.sp + v + (t.far ? 1 : 0); if (!by.has(k)) by.set(k, { t, v, a: [] }); by.get(k).a.push(t); });
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3();
     for (const { t, v, a } of by.values()) {
       const g = geoOf(t.sp, v, !!t.far).clone(), im = new THREE.InstancedMesh(g, this.mat, a.length), tint = new Float32Array(a.length * 4);

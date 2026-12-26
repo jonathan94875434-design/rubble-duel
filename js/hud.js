@@ -4,7 +4,7 @@ import { CARDS, RARITY, RARITY_IDS, cardName } from './cards.js';
 
 // 選卡動畫（毫秒）：第一張開始翻的時間、每張間隔、翻一張要多久（css 的 .flip 動畫要對上）
 const DRAFT = { FLIP0: 520, GAP: 360, DUR: 560 };
-import { TEAM_CSS, ROGUE, HORDE } from './config.js';
+import { TEAM, TEAM_CSS, ROGUE, HORDE } from './config.js';
 import { MOBS, HZ_LEVELS, HZ_BEH, HZ_TIER } from './horde.js';
 import { MAPS, MAP_IDS, customIds, deleteMap } from './maps.js';
 import { BOT_LEVELS } from './bot.js';
@@ -15,6 +15,7 @@ import { ENVS, ENV_IDS } from './env.js';
 import { SPRAYS, SPRAY_IDS, sprayCanvas } from './sprays.js';
 import { PALETTE, SYM } from './editor.js';
 import { shootIcons } from './icons.js';
+import { shootPortraits } from './portraits.js';
 import { store } from './util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -175,15 +176,26 @@ export class Hud {
 
   _buildLocker() {
     const g = this.g;
-    const mk = (box, kind, id, name, c1, c2) => {
-      const el = document.createElement('div');
-      el.className = 'swatch'; el.dataset.kind = kind; el.dataset.id = id;
-      el.innerHTML = `<i style="background:${c1};--c2:${c2}"></i><span>${esc(name)}</span>`;
+    // 角色：一格一張大頭照（第一次打開才拍，拍好之前先用代表色墊著）；武器塗裝：一格一把上了漆的步槍
+    const mk = (box, cls, kind, id, name, c1, c2) => {
+      const el = document.createElement('button');
+      el.className = 'swatch ' + cls; el.dataset.kind = kind; el.dataset.id = id; el.style.setProperty('--c1', c1); el.style.setProperty('--c2', c2);
+      el.innerHTML = `<i></i><span>${esc(name)}</span>`;
       el.addEventListener('click', () => { g.setLook(kind, id); this._lockerSel(); });
       $(box).appendChild(el);
     };
-    for (const id of SKIN_IDS) { const k = SKINS[id]; mk('lk-skins', 'skin', id, k.name, k.body === null ? TEAM_CSS[0] : hex(k.body), hex(k.glow || k.legs)); }
-    for (const id of WSKIN_IDS) { const k = WSKINS[id]; mk('lk-wskins', 'wskin', id, k.name, k.color === null ? '#4b5a48' : hex(k.color), k.glow ? hex(k.glow) : 'transparent'); }
+    for (const id of SKIN_IDS) { const k = SKINS[id]; mk('lk-skins', 'face', 'skin', id, k.name, k.c[0] === null ? TEAM_CSS[0] : hex(k.c[0]), hex(k.c[1])); }
+    for (const id of WSKIN_IDS) { const k = WSKINS[id]; mk('lk-wskins', 'gun', 'wskin', id, k.name, k.color === null ? '#4b5a48' : hex(k.color), k.glow ? hex(k.glow) : 'transparent'); }
+    $('lk-tabs').addEventListener('click', (e) => {
+      const pg = e.target.dataset.pg; if (!pg) return; g.sfx.ui();
+      document.querySelectorAll('#lk-tabs button, .lk-pg').forEach((el) => el.classList.toggle('on', el.dataset.pg === pg));
+    });
+    // 預覽的假人：平常自己慢慢轉一圈（背後的披風、背包才看得到），拖曳可以自己轉
+    const st = $('lk-stage'); let drag = null;
+    st.addEventListener('pointerdown', (e) => { drag = e.clientX; st.setPointerCapture(e.pointerId); st.classList.add('drag'); });
+    st.addEventListener('pointermove', (e) => { if (drag === null) return; const dx = e.clientX - drag; drag = e.clientX; this.lkYaw += dx * 0.011; this.lkSpin = dx * 0.6; });
+    const up = () => { if (drag !== null) this.lkIdle = performance.now() + 1500; drag = null; st.classList.remove('drag'); }; st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
+    this._lkTurn = (t0) => { let last = t0; const loop = (t) => { if (this.screen !== 'locker') { g.doll.showYaw = null; this._lkOn = false; return; } const dt = Math.min(0.05, (t - last) / 1000); last = t; if (drag === null) { this.lkSpin *= Math.exp(-dt * 5); if (t > this.lkIdle) this.lkSpin += (0.42 - this.lkSpin) * Math.min(1, dt * 1.2); this.lkYaw += this.lkSpin * dt; } g.doll.showYaw = this.lkYaw; requestAnimationFrame(loop); }; requestAnimationFrame(loop); };
     for (const id of SPRAY_IDS) {
       const el = document.createElement('div'); el.className = 'spray'; el.dataset.id = id; el.title = SPRAYS[id].name;
       const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').drawImage(sprayCanvas(id), 0, 0, 64, 64);
@@ -203,6 +215,15 @@ export class Hud {
     document.querySelectorAll('.swatch').forEach((el) => el.classList.toggle('sel', st[el.dataset.kind] === el.dataset.id));
     document.querySelectorAll('.spray').forEach((el) => el.classList.toggle('sel', st.spray === el.dataset.id));
     document.querySelectorAll('.emo').forEach((el) => el.classList.toggle('on', st.emote === el.dataset.id));
+    const k = SKINS[st.skin] || SKINS.recruit; $('lk-name').textContent = k.name; $('lk-desc').textContent = k.desc; document.querySelector('.lk-plate').style.setProperty('--c2', hex(k.c[1]));
+  }
+  // 打開造型頁：假人從正面開始轉；第一次打開時拍大頭照和武器小圖
+  _lockerOpen() {
+    this._lockerItems(); this._lockerSel(); this.lkYaw = Math.PI + 0.45; this.lkSpin = 0; this.lkIdle = performance.now() + 2600;
+    if (!this._lkOn) { this._lkOn = true; this._lkTurn(performance.now()); }
+    if (this._lkShot) return; this._lkShot = true;
+    const put = (box, id, url) => { const el = document.querySelector(`#${box} [data-id="${id}"] i`); if (el && url) { el.style.backgroundImage = `url(${url})`; el.classList.add('pic'); } };
+    setTimeout(() => shootPortraits(SKIN_IDS, TEAM[0], (id, url) => put('lk-skins', id, url), WSKIN_IDS, (id, url) => put('lk-wskins', id, url)), 120);
   }
 
   // ───────── 地圖清單（內建 + 自製）─────────
@@ -381,7 +402,7 @@ export class Hud {
     if (!name && this.setMode === 'menu') this._settings(null);
     if (name === 'loadout') this._icons();
     if (name === 'menu') this.crateBadge();
-    if (name === 'locker') this._lockerItems();
+    if (name === 'locker') this._lockerOpen();
     if (name !== 'end') $('end-tix').classList.add('hidden');
   }
 

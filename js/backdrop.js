@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SKY_GLSL } from './env.js';
+import { SKY_GLSL, SKY_KEYS } from './env.js';
 import { TEX } from './textures.js';
 import { Flora } from './flora.js';
 import { hash3 } from './util.js';
@@ -107,7 +107,7 @@ export class Backdrop {
   constructor(scene, U, env) {
     this.group = new THREE.Group(); scene.add(this.group); this.key = ''; const E = env.u, L = env.lit, time = { value: 0 };
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...L, tAlb: U.tAlb, tNrm: U.tNrm, uTexP: U.uTexP, tSkyP: E.tSkyP, uSkyA: E.uSkyA, uSkyT: E.uSkyT, uPhoto: E.uPhoto, uHor: E.uHor, uZen: E.uMid, uLamp: { value: new THREE.Vector3() }, uLit: { value: 0 }, uTime: time },
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...L, tAlb: U.tAlb, tNrm: U.tNrm, uTexP: U.uTexP, ...Object.fromEntries(SKY_KEYS.map((k) => [k, E[k]])), uHor: E.uHor, uZen: E.uMid, uLamp: { value: new THREE.Vector3() }, uLit: { value: 0 }, uTime: time },
       vertexShader: VERT, fragmentShader: FRAG, fog: true, side: THREE.DoubleSide,
     });
     this.flora = new Flora({ ...L, uTime: time });
@@ -120,7 +120,7 @@ export class Backdrop {
   apply(kind, cx, cz, half, gy, d) {
     const u = this.mat.uniforms, V = (t, a, k = 1) => t.value.set(a[0] * k, a[1] * k, a[2] * k);
 V(u.uLamp, d.lamp, 1.5); u.uLit.value = d.lit;
-    V(u.uSunCol, d.sunCol, d.sunI / 3.2); V(u.uSky, d.hemiSky, d.hemiI * 0.75); V(u.uGndC, d.hemiGnd, d.hemiI * 0.6); V(u.uHor, d.hor); V(u.uZen, d.mid); V(u.uLamp, d.lamp, 1.5); u.uLit.value = d.lit;
+    V(u.uLamp, d.lamp, 1.5); u.uLit.value = d.lit;                                    // 太陽、天空光用 env.lit 那一份（env.js 算）
     const key = [kind, cx, cz, half, gy, d.lit > 0.15].join();
     if (key === this.key) return;
     this.key = key; this.clear();

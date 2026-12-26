@@ -371,8 +371,19 @@ export class FX {
     this.mesh.instanceColor.needsUpdate = true;
   }
 
+  // 水花：腳踩進水裡、子彈和爆炸打到水面。k = 多大
+  splash(x, y, z, k = 1) {
+    const l = this._lit(x, y + 0.3, z); for (let i = 0, n = Math.round(5 + 9 * k); i < n; i++) { const a = Math.random() * 6.283, s = (0.4 + Math.random() * 1.3) * Math.sqrt(k); this.dust.spawn(x + Math.cos(a) * 0.08 * k, y + 0.03, z + Math.sin(a) * 0.08 * k, Math.cos(a) * s, (1.1 + Math.random() * 2.2) * Math.sqrt(k), Math.sin(a) * s, 0.03, 0.05 + 0.05 * k, 0.35 + Math.random() * 0.3, 0.75 * l, 0.84 * l, 0.88 * l, 0.75, 9, 0.4); }
+    this.dust.spawn(x, y + 0.08, z, 0, 0.5 * k, 0, 0.10 * k, 0.45 * k, 0.4, 0.8 * l, 0.88 * l, 0.92 * l, 0.35, 1, 1);
+  }
+  // 瀑布底下的水霧
+  mist(x, y, z, w) { const l = this._lit(x, y + 0.6, z), a = Math.random() * 6.283, r = Math.random() * w * 0.5; this.dust.spawn(x + Math.cos(a) * r, y + 0.15, z + Math.sin(a) * r, Math.cos(a) * 0.5, 0.5 + Math.random() * 0.7, Math.sin(a) * 0.5, 0.35, 1.5 + Math.random(), 1.3 + Math.random() * 0.8, 0.8 * l, 0.87 * l, 0.9 * l, 0.16, 0.15, 0.8); }
+  // 樹倒下時掉的葉子
+  leaves(x, y, z, r, n = 26, c = [0.16, 0.24, 0.05]) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, q = Math.random() * r, k = 0.7 + Math.random() * 0.9; this.spawn(x + Math.cos(a) * q, y + (Math.random() - 0.3) * r, z + Math.sin(a) * q, Math.cos(a) * 1.4, Math.random() * 1.5, Math.sin(a) * 1.4, 0.03 + Math.random() * 0.04, 1.6 + Math.random() * 1.2, c[0] * k * 2, c[1] * k * 2, c[2] * k * 2, 0.22); } }
+
   // 子彈打在方塊上：小碎屑 + 一團灰；打到金屬會噴火花
   impact(x, y, z, nx, ny, nz, type, n = 4) {
+    { const d = this.world.wade(x, y - 0.05, z); if (d > 0.06) { this.splash(x, y + d - 0.05, z, 0.8); this.world.ripple(x, z, 2.2); if (d > 0.3) return; } }   // 打在水裡：只有水花
     if (ny > 0.5) this.world.ripple(x, z, 1.6);
     const def = BLOCK[type], c = def ? def.color : [0.5, 0.5, 0.5], k = this._lit(x + nx * 0.2, y + ny * 0.2, z + nz * 0.2);
     for (let i = 0; i < n; i++) {

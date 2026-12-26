@@ -3,9 +3,12 @@ import { NET, PLAYER } from './config.js';
 import { clamp, lerp, lerpAngle, rayPlayer } from './util.js';
 import { buildGun } from './gunmodel.js';
 import { SKINS, gunSkin } from './skins.js';
+import { BONES, HT, heroMat, Cloth } from './heroes.js';
+import { outfit } from './outfits.js';
 
 // 對手的身體模型（第三人稱）+ 位置插值 + 受擊判定。造型預覽的假人也用這個。
-// 模型是「一節一節的剛體」掛在關節上：骨盆 → 脊椎 → 胸 → 頭；肩 → 上臂 → 前臂 → 手；髖 → 大腿 → 小腿 → 腳。
+// 骨架：骨盆 → 脊椎 → 胸 → 頭；肩 → 上臂 → 前臂 → 手；髖 → 大腿 → 小腿 → 腳，另外有肩甲和裙甲的輔助骨頭。
+// 身體是一張蒙皮網格（零件在 outfits.js、材質和披風在 heroes.js），一個人只要一兩個 draw call。
 // 手腳都用兩節骨頭的解析 IK：先決定手要放哪（握把、護木）、腳要踩哪，再反推手肘與膝蓋，所以關節不會脫開。
 // 預覽與截圖：dev/character.html、tests/shot-character.mjs
 
@@ -19,118 +22,23 @@ export const EMOTES = {
 
 // ── 骨架尺寸（公尺，腳底 = 原點）。受擊判定盒是固定的（util.js rayPlayer）：身體到脖子 1.42、頭頂 1.82，模型要對上 ──
 const HIP_Y = 0.935, HIP_X = 0.09, THIGH = 0.43, SHIN = 0.43, SOLE = 0.086;
-const SPINE_Y = 0.08, CHEST_Y = 0.17, NECK_Y = 0.25, SH_X = 0.2, SH_Y = 0.235, HEAD_Y = 0.327;
+const SPINE_Y = 0.08, CHEST_Y = 0.17, NECK_Y = 0.25, SH_X = 0.2, SH_Y = 0.235, HEAD_Y = 0.347;
 const UARM = 0.3, FARM = 0.27, NECK_H = HIP_Y + SPINE_Y + CHEST_Y + NECK_Y;   // 脖子根部 1.435
 const PI = Math.PI, TAU = PI * 2;
 const RECEIVE_SHADOW = true;   // 角色會不會被別的東西（還有自己）的影子蓋到
+const LOD_AT = 13;               // 離鏡頭幾公尺以外換成比較省的模型
 const PISTOLS = new Set(['pistol', 'revolver', 'mp']);
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 const frac = (x) => x - Math.floor(x);
 
-// ───────── 幾何小工具 ─────────
-const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-const cyl = (rt, rb, h, n = 10, open = false, ts = 0, tl = TAU) => new THREE.CylinderGeometry(rt, rb, h, n, 1, open, ts, tl);
-const sph = (r = 1, n = 12, m = 8, ps = 0, pl = PI) => new THREE.SphereGeometry(r, n, m, 0, TAU, ps, pl);
-const cap = (r, len, n = 10) => new THREE.CapsuleGeometry(r, len, 4, n);
-// 車削：[半徑, 高度] 由下往上的輪廓 → 一整條圓滑的肢體（關節處收成圓頭）
-const lathe = (pts, n = 10) => new THREE.LatheGeometry(pts.map((p) => new THREE.Vector2(p[0], p[1])), n);
-const UARM_P = [[0, -0.352], [0.03, -0.345], [0.047, -0.326], [0.052, -0.3], [0.05, -0.262], [0.054, -0.2], [0.06, -0.13], [0.065, -0.07], [0.072, -0.02], [0.07, 0.022], [0.057, 0.052], [0.034, 0.07], [0, 0.076]];
-const FARM_P = [[0, -0.274], [0.035, -0.27], [0.038, -0.2], [0.045, -0.12], [0.051, -0.06], [0.051, -0.02], [0.044, 0.02], [0.028, 0.042], [0, 0.05]];
-const THIGH_P = [[0, -0.498], [0.036, -0.49], [0.059, -0.466], [0.067, -0.43], [0.067, -0.38], [0.075, -0.3], [0.086, -0.2], [0.092, -0.1], [0.092, -0.03], [0.084, 0.035], [0.066, 0.075], [0.04, 0.094], [0, 0.1]];
-const SHIN_P = [[0.05, -0.29], [0.054, -0.26], [0.059, -0.2], [0.068, -0.12], [0.065, -0.05], [0.063, 0], [0.05, 0.042], [0.03, 0.06], [0, 0.066]];
-// 2D 輪廓擠出成厚片（厚度方向置中，邊緣帶一點倒角）
-function prism(pts, depth, bevel = 0.006) {
-  const s = new THREE.Shape();
-  pts.forEach((p, i) => (i ? s.lineTo(p[0], p[1]) : s.moveTo(p[0], p[1]))); s.closePath();
-  const d = Math.max(0.001, depth - bevel * 2);
-  const g = new THREE.ExtrudeGeometry(s, { depth: d, steps: 1, curveSegments: 1, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 1 });
-  g.translate(0, 0, -d / 2); return g;
-}
-// 上緣切角的插板
-const plate = (w, h, d, cut) => prism([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2 - cut], [w / 2 - cut, h / 2], [-w / 2 + cut, h / 2], [-w / 2, h / 2 - cut]], d, 0.007);
-// 把面翻過來（兜帽內側這種從裡面也看得到的地方）
-function flip(g) {
-  if (g.index) { const o = g; g = g.toNonIndexed(); o.dispose(); }
-  const p = g.attributes.position.array, n = g.attributes.normal.array, u = g.attributes.uv.array;
-  for (let i = 0, j = 0; i < p.length; i += 9, j += 6) {
-    for (let k = 0; k < 3; k++) { let a = p[i + 3 + k]; p[i + 3 + k] = p[i + 6 + k]; p[i + 6 + k] = a; a = n[i + 3 + k]; n[i + 3 + k] = n[i + 6 + k]; n[i + 6 + k] = a; }
-    for (let k = 0; k < 2; k++) { const a = u[j + 2 + k]; u[j + 2 + k] = u[j + 4 + k]; u[j + 4 + k] = a; }
-  }
-  for (let i = 0; i < n.length; i++) n[i] = -n[i];
-  return g;
-}
-// 貼圖座標縮放（迷彩斑塊在大小不同的零件上才會差不多大）
-function uvs(g, su, sv) { const u = g.attributes.uv.array; for (let i = 0; i < u.length; i += 2) { u[i] *= su; u[i + 1] *= sv; } return g; }
-
-// 收集各骨頭的零件，最後「同一根骨頭 + 同一種材質」合併成一個 Mesh（一個角色只要幾十個 draw call）
-const _pm = new THREE.Matrix4(), _pq = new THREE.Quaternion(), _pe = new THREE.Euler(), _pp = V3(), _ps = V3();
-class Kit {
-  constructor(bones) { this.bones = bones; this.m = new Map(); }
-  add(bone, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-    let g = geo;
-    if (g.index) { g = geo.toNonIndexed(); geo.dispose(); }
-    g.applyMatrix4(_pm.compose(_pp.set(x, y, z), _pq.setFromEuler(_pe.set(rx, ry, rz)), _ps.set(sx, sy, sz)));
-    let per = this.m.get(bone); if (!per) this.m.set(bone, per = new Map());
-    let list = per.get(mat); if (!list) per.set(mat, list = []);
-    list.push(g); return this;
-  }
-  flush() {
-    const out = [];
-    for (const [bone, per] of this.m) for (const [mat, list] of per) {
-      let n = 0; for (const g of list) n += g.attributes.position.count;
-      const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2); let o = 0;
-      for (const g of list) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); uv.set(g.attributes.uv.array, o * 2); o += g.attributes.position.count; g.dispose(); }
-      const bg = new THREE.BufferGeometry();
-      bg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); bg.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); bg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      const me = new THREE.Mesh(bg, mat); me.castShadow = true; me.receiveShadow = RECEIVE_SHADOW;
-      this.bones[bone].add(me); out.push(me);
-    }
-    this.m.clear(); return out;
-  }
-}
-
-// 迷彩貼圖：幾個橢圓疊成不規則斑塊，邊界重複畫所以可以無縫重複
-function camoTex(base, cols, seed) {
-  const c = document.createElement('canvas'); c.width = c.height = 128;
-  const g = c.getContext('2d'), css = (h) => '#' + h.toString(16).padStart(6, '0');
-  let s = seed; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  g.fillStyle = css(base); g.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 34; i++) {
-    g.fillStyle = css(cols[i % cols.length]);
-    const x = R() * 128, y = R() * 128;
-    for (let j = 0; j < 4; j++) {
-      const ox = x + (R() - 0.5) * 22, oy = y + (R() - 0.5) * 22, rx = 5 + R() * 10, ry = 4 + R() * 7, a = R() * PI;
-      for (const dx of [-128, 0, 128]) for (const dy of [-128, 0, 128]) { g.beginPath(); g.ellipse(ox + dx, oy + dy, rx, ry, a, 0, TAU); g.fill(); }
-    }
-  }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
-}
-
-// 布料的細紋（所有造型共用一張）：淡淡的雜點 + 織紋，顏色還是由材質決定
-let _fabric = null;
-function fabricTex() {
-  if (_fabric) return _fabric;
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d'), d = g.createImageData(64, 64); let s = 99;
-  const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
-    const v = 214 + R() * 30 + ((x + y) % 4 === 0 ? -16 : 0) + ((x - y + 64) % 8 === 0 ? 8 : 0), i = (y * 64 + x) * 4;
-    d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255;
-  }
-  g.putImageData(d, 0, 0);
-  const t = _fabric = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(7, 7); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
-}
-
 // ───────── 姿勢用的暫存 ─────────
 const _a = V3(), _b = V3(), _n = V3(), _m = V3(), _x = V3(), _y = V3(), _z = V3(), _t = V3(), _t2 = V3(), _t3 = V3();
 const _mat = new THREE.Matrix4(), _e = new THREE.Euler(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const _qS = new THREE.Quaternion(), _qC = new THREE.Quaternion(), _qCi = new THREE.Quaternion(), _qG = new THREE.Quaternion(), _qH = new THREE.Quaternion();
 const _hip = V3(), _sR = V3(), _sL = V3(), _wR = V3(), _wL = V3(), _gp = V3(), _sole = [V3(), V3(), V3(), V3()];
-const _Y = V3(0, 1, 0), _hsl = { h: 0, s: 0, l: 0 }, _white = new THREE.Color(0xffffff), _black = new THREE.Color(0x000000), _ink = new THREE.Color(0x0e1014);
+const _Y = V3(0, 1, 0), _qk = new THREE.Quaternion(), _ident = BONES.map(() => new THREE.Matrix4()), _SPH = new THREE.Sphere(V3(0, 1, 0), 2.6);
 
 // 兩節骨頭的解析 IK：root → target，中間關節（膝蓋、手肘）往 bend 的方向凸。
 // up、lo 是同一個父節點底下的兩根骨頭（骨頭沿自己的 -Y 延伸）。zs：-1 = 腿（膝蓋朝骨頭的 -Z）、+1 = 手（手肘朝骨頭的 +Z）
@@ -199,17 +107,6 @@ export class RemotePlayer {
     this.group = new THREE.Group();
     this.group.visible = false;
     scene.add(this.group);
-    const S = (c, r, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
-    // body 外套（袖子、肩）、body2 軀幹的深色布料、head 頭盔或兜帽、face 頭套、trim 背心/腰帶/手套/靴子、trim2 小包、legs 褲子、visor 護目鏡、glow 發光條
-    const m = this.mat = {
-      body: S(color, 0.86), body2: S(color, 0.9), head: S(color, 0.7), face: S(0x1a1c20, 0.92), trim: S(0x23262d, 0.6), trim2: S(0x2c3038, 0.7), legs: S(0x23262d, 0.9),
-      dark: S(0x121417, 0.68), metal: S(0x3c4046, 0.4, 0.75),
-      visor: new THREE.MeshStandardMaterial({ color: 0x0c0c0c, roughness: 0.14, metalness: 0.35, emissive: 0xfff2c4, emissiveIntensity: 1.3 }),
-      glow: new THREE.MeshStandardMaterial({ color: 0x101010, roughness: 0.4, emissive: 0xffffff, emissiveIntensity: 2.6 }),
-    };
-    this._flashMats = [m.body, m.body2, m.head, m.face, m.trim, m.trim2, m.legs];
-    for (const mt of [m.body, m.body2, m.legs, m.face]) { mt.bumpMap = fabricTex(); mt.bumpScale = 0.55; }
-
     // 關節。fall/rig 平常不動，倒地動畫才用（fall 轉向 + 墊高，rig 往後或往前倒）
     const J = (p, x = 0, y = 0, z = 0) => { const g = new THREE.Group(); g.position.set(x, y, z); p.add(g); return g; };
     this.fall = J(this.group); this.rig = J(this.fall);
@@ -225,12 +122,18 @@ export class RemotePlayer {
       uaR: this.armR.up, faR: this.armR.lo, haR: this.armR.end, uaL: this.armL.up, faL: this.armL.lo, haL: this.armL.end,
       thR: this.legR.up, shR: this.legR.lo, ftR: this.legR.end, thL: this.legL.up, shL: this.legL.lo, ftL: this.legL.end,
     };
+    for (const [n, s] of [['R', 1], ['L', -1]]) { this.bone['sp' + n] = J(this.chest); this.bone['k' + n] = J(this.pelvis, s * 0.155, 0.05, 0); }
+    this.bone.kF = J(this.pelvis, 0, 0.05, -0.122); this.bone.kB = J(this.pelvis, 0, 0.05, 0.128);
     for (const n in this.bone) this.bone[n].name = n;
-    this._buildBody();
-    this.accMeshes = []; this.tex = [];
+    // 身體（一張蒙皮網格）和披風。零件的座標本來就寫在骨頭上，所以綁定矩陣全部是單位矩陣
+    this.mat = heroMat(); this.capeMat = heroMat({ cape: true });
+    const sm = this.mesh = new THREE.SkinnedMesh(new THREE.BufferGeometry(), this.mat);
+    sm.bind(new THREE.Skeleton(BONES.map((n) => this.bone[n]), _ident), new THREE.Matrix4()); sm.boundingSphere = _SPH.clone(); sm.castShadow = true; sm.receiveShadow = RECEIVE_SHADOW; this.group.add(sm);
+    sm.onBeforeRender = (r, sc, cam) => { const e = cam.matrixWorld.elements, p = this.group.position, far = Math.hypot(e[12] - p.x, e[13] - p.y - 1, e[14] - p.z) * (cam.fov ? cam.fov / 80 : 1) > LOD_AT * this.group.scale.x; if (far !== this.far) { this.far = far; this._lod = true; } };   // 遠的換成零件比較粗的版本（下一幀才換）
+    const cm = new THREE.Mesh(new THREE.BufferGeometry(), this.capeMat); cm.castShadow = true; cm.receiveShadow = RECEIVE_SHADOW; cm.frustumCulled = false; cm.visible = false; this.group.add(cm); this.cloth = new Cloth(cm);
     this.gunKey = null; this.guns = {}; this.gun = null; this.kind = 'rifle'; this.gripL = V3(0, -0.02, -0.3); this.gripR = V3(0, -0.046, -0.016); this.eyeZ = 0.2; this.muzY = 0.05; this.gripLP = V3(-0.016, -0.05, -0.012);
 
-    this.buf = [];
+    this.buf = []; this.showYaw = null;
     this.pos = new THREE.Vector3(); this.yaw = 0; this.pitch = 0;
     this.alive = false; this.weapon = 'ar'; this.wskin = 'stock'; this.skin = null; this.teamColor = color;
     this.walk = 0; this.lastPos = new THREE.Vector3(); this.flash = 0;
@@ -251,204 +154,18 @@ export class RemotePlayer {
     this._pose(0);
   }
 
-  // ───────── 身體（所有造型共用的部分）─────────
-  _buildBody() {
-    const m = this.mat, k = new Kit(this.bone);
-    // 骨盆：臀、腰帶、帶扣、腰包
-    k.add('pelvis', uvs(sph(), 2, 1), m.legs, 0, -0.012, 0.006, 0, 0, 0, 0.166, 0.124, 0.132);
-    k.add('pelvis', cyl(1, 1, 0.052, 14), m.trim, 0, 0.076, 0.002, 0, 0, 0, 0.176, 1, 0.136);
-    k.add('pelvis', box(0.052, 0.042, 0.02), m.metal, 0, 0.076, -0.135);
-    k.add('pelvis', box(0.056, 0.095, 0.08), m.trim2, -0.18, 0.03, 0.005);
-    k.add('pelvis', box(0.14, 0.085, 0.045), m.trim2, 0.02, 0.03, 0.146);
-    k.add('pelvis', box(0.06, 0.07, 0.04), m.trim2, -0.1, 0.036, -0.13, 0, 0.3, 0);
-    // 腹部、胸腔（作戰服的軀幹是比較深的布料）
-    k.add('spine', uvs(cyl(0.16, 0.166, 0.215, 12), 2, 0.5), m.body2, 0, 0.075, 0, 0, 0, 0, 1, 1, 0.74);
-    k.add('torso', uvs(cap(0.125, 0.12, 12), 2, 1), m.body2, 0, 0.115, 0, 0, 0, 0, 1.46, 1, 0.95);
-    // 肩線、領子（跟袖子同色）
-    k.add('torso', uvs(cap(0.064, 0.26, 8), 1, 1), m.body, 0, 0.23, 0.004, 0, 0, PI / 2, 1, 1, 1.25);
-    k.add('torso', cyl(0.068, 0.092, 0.05, 12), m.body, 0, 0.288, 0.004, 0, 0, 0, 1, 1, 0.95);
-    // 戰術背心：前後插板、肩帶、側片、彈匣袋、雜物袋、無線電
-    k.add('torso', plate(0.27, 0.3, 0.04, 0.06), m.trim, 0, 0.115, -0.14, 0.04, 0, 0);
-    k.add('torso', plate(0.28, 0.31, 0.04, 0.06), m.trim, 0, 0.115, 0.136, -0.03, 0, 0);
-    for (const s of [-1, 1]) {
-      k.add('torso', box(0.056, 0.022, 0.165), m.trim, s * 0.098, 0.288, -0.07, -0.36, 0, 0);
-      k.add('torso', box(0.056, 0.022, 0.165), m.trim, s * 0.098, 0.288, 0.072, 0.36, 0, 0);
-      k.add('torso', box(0.03, 0.13, 0.2), m.trim, s * 0.172, 0.02, 0.0);
-      k.add('torso', box(0.034, 0.014, 0.21), m.dark, s * 0.174, 0.055, 0.0);
-      k.add('torso', box(0.034, 0.014, 0.21), m.dark, s * 0.174, -0.015, 0.0);
-    }
-    for (const x of [-0.078, 0, 0.078]) {
-      k.add('torso', box(0.064, 0.118, 0.04), m.trim2, x, 0.02, -0.176);
-      k.add('torso', box(0.066, 0.034, 0.044), m.trim, x, 0.071, -0.176);
-      k.add('torso', box(0.05, 0.02, 0.026), m.dark, x, 0.093, -0.172);
-    }
-    k.add('torso', box(0.135, 0.07, 0.022), m.trim2, 0, 0.2, -0.168);
-    k.add('torso', box(0.06, 0.012, 0.024), m.dark, 0, 0.242, -0.166);
-    k.add('torso', box(0.05, 0.115, 0.03), m.dark, -0.1, 0.2, 0.166);                              // 無線電
-    k.add('torso', cyl(0.005, 0.007, 0.13, 6), m.dark, -0.112, 0.31, 0.166);
-    k.add('torso', box(0.12, 0.09, 0.022), m.trim2, 0.045, 0.06, 0.164);
-    // 脖子（頭套一路包下來）
-    k.add('torso', cyl(0.05, 0.06, 0.13, 10), m.face, 0, 0.31, -0.004);
-    // 頭：頭套 + 口鼻 + 護目鏡（看得出面向）+ 耳機
-    k.add('head', sph(1, 14, 10), m.face, 0, 0.14, 0, 0, 0, 0, 0.094, 0.12, 0.108);
-    k.add('head', sph(1, 10, 8), m.face, 0, 0.068, -0.03, 0, 0, 0, 0.075, 0.07, 0.082);
-    k.add('head', sph(1, 8, 6), m.face, 0, 0.09, -0.1, 0, 0, 0, 0.017, 0.028, 0.016);
-    k.add('head', cyl(1, 1, 0.07, 12, true, PI - 1.08, 2.16), m.dark, 0, 0.132, 0, 0, 0, 0, 0.1, 1, 0.115);
-    k.add('head', cyl(1, 1, 0.012, 12, false, PI - 1.08, 2.16), m.dark, 0, 0.168, 0, 0, 0, 0, 0.1, 1, 0.115);
-    k.add('head', cyl(1, 1, 0.012, 12, false, PI - 1.08, 2.16), m.dark, 0, 0.096, 0, 0, 0, 0, 0.1, 1, 0.115);
-    k.add('head', cyl(1, 1, 0.048, 12, true, PI - 0.95, 1.9), m.visor, 0, 0.132, 0, 0, 0, 0, 0.1035, 1, 0.1185);
-    k.add('head', cyl(1, 1, 0.03, 14, true, -(PI - 1.08), 2 * (PI - 1.08)), m.dark, 0, 0.134, 0, 0, 0, 0, 0.0975, 1, 0.1115);
-    for (const s of [-1, 1]) k.add('head', cyl(0.038, 0.038, 0.034, 10), m.dark, s * 0.097, 0.11, 0.012, 0, 0, PI / 2);
-    k.add('head', box(0.012, 0.012, 0.075), m.dark, -0.108, 0.085, -0.04, 0.35, 0.25, 0);   // 麥克風桿
-    // 手臂（兩邊對稱；手套是 trim）
-    for (const [sd, s] of [['R', 1], ['L', -1]]) {
-      k.add('ua' + sd, uvs(lathe(UARM_P), 1, 1.4), m.body, 0, 0, 0, 0, 0, 0, 1, 1, 1.06);
-      k.add('ua' + sd, box(0.02, 0.095, 0.075), m.body2, s * 0.054, -0.15, 0);                     // 臂袋
-      k.add('ua' + sd, box(0.008, 0.045, 0.05), m.trim2, s * 0.066, -0.135, 0);                    // 臂章
-      k.add('fa' + sd, uvs(lathe(FARM_P), 1, 1), m.body, 0, 0, 0);
-      k.add('fa' + sd, sph(1, 8, 6), m.trim2, 0, -0.015, 0.03, 0, 0, 0, 0.046, 0.062, 0.034);      // 護肘
-      k.add('fa' + sd, cyl(0.045, 0.043, 0.03, 10), m.body2, 0, -0.19, 0);                         // 袖口
-      k.add('fa' + sd, cyl(0.043, 0.038, 0.075, 10), m.trim, 0, -0.235, 0);                        // 手套腕套
-      k.add('ha' + sd, box(0.08, 0.09, 0.036), m.trim, 0, -0.048, 0);                              // 手掌
-      k.add('ha' + sd, box(0.076, 0.058, 0.032), m.trim, 0, -0.104, -0.022, -0.8, 0, 0);           // 手指（微彎）
-      k.add('ha' + sd, box(0.028, 0.062, 0.03), m.trim, s * 0.047, -0.05, -0.022, -0.3, 0, s * 0.35); // 拇指
-      k.add('ha' + sd, box(0.066, 0.05, 0.012), m.trim2, 0, -0.045, 0.022);                        // 手背護片
-      // 腿
-      k.add('th' + sd, uvs(lathe(THIGH_P), 1.5, 2), m.legs, 0, 0, 0, 0, 0, 0, 1, 1, 1.06);
-      k.add('sh' + sd, uvs(lathe(SHIN_P), 1, 1.4), m.legs, 0, 0, 0.006);
-      k.add('sh' + sd, cyl(0.06, 0.057, 0.04, 10), m.legs, 0, -0.262, 0.004);                      // 褲管塞進靴子的那一圈
-      k.add('sh' + sd, cyl(0.054, 0.051, 0.16, 10), m.trim, 0, -0.355, 0);                         // 靴筒
-      k.add('sh' + sd, sph(1, 10, 6), m.trim, 0, -0.012, -0.05, 0, 0, 0, 0.055, 0.07, 0.032);      // 護膝
-      k.add('sh' + sd, box(0.085, 0.03, 0.03), m.trim2, 0, -0.012, -0.068);
-      k.add('sh' + sd, cyl(0.069, 0.069, 0.02, 10), m.dark, 0, -0.062, 0.003);                     // 護膝綁帶
-      // 靴子：側面輪廓擠出來（腳跟 +Z、腳尖 -Z），下面一片鞋底
-      const boot = prism([[-0.072, -0.066], [0.165, -0.066], [0.188, -0.048], [0.18, -0.02], [0.13, 0.002], [0.055, 0.03], [0.045, 0.06], [-0.06, 0.06], [-0.076, -0.01]], 0.096, 0.012);
-      boot.rotateY(PI / 2);
-      k.add('ft' + sd, boot, m.trim, 0, 0, 0);
-      k.add('ft' + sd, box(0.102, 0.022, 0.268), m.dark, 0, -0.075, -0.056);
-      k.add('ft' + sd, box(0.1, 0.014, 0.075), m.dark, 0, -0.06, 0.036);
-      k.add('ft' + sd, box(0.06, 0.012, 0.09), m.dark, 0, 0.012, -0.075, 0.42, 0, 0);              // 鞋帶
-    }
-    k.add('thL', box(0.03, 0.14, 0.105), m.legs, -0.086, -0.23, 0.005);                            // 左腿側口袋
-    k.add('thL', box(0.034, 0.03, 0.109), m.legs, -0.086, -0.165, 0.005);
-    // 右腿槍套
-    k.add('thR', box(0.04, 0.17, 0.1), m.dark, 0.102, -0.21, -0.005);
-    k.add('thR', box(0.03, 0.07, 0.045), m.metal, 0.104, -0.105, 0.02, 0.25, 0, 0);
-    k.add('thR', cyl(0.095, 0.088, 0.022, 10), m.dark, 0, -0.17, 0);
-    k.add('thR', cyl(0.087, 0.081, 0.022, 10), m.dark, 0, -0.265, 0);
-    k.flush();
-  }
-
-  // 頭盔：上半顆橢球稍微往後仰（前緣高、後緣低），底下補一片蓋住內側
-  _helmet(k, mat, full) {
-    const m = this.mat, sx = full ? 0.136 : 0.13, sy = full ? 0.164 : 0.158, sz = full ? 0.156 : 0.149, cut = 0.6, y = 0.16;
-    k.add('head', uvs(sph(1, 14, 7, 0, PI * cut), 2, 1), mat, 0, y, 0.004, 0.3, 0, 0, sx, sy, sz);
-    const rim = new THREE.CircleGeometry(Math.sin(PI * cut), 14); rim.rotateX(PI / 2); rim.translate(0, Math.cos(PI * cut), 0);
-    k.add('head', rim, m.dark, 0, y, 0.004, 0.3, 0, 0, sx, sy, sz);
-    const band = cyl(1, 1, 0.07, 14, true); band.translate(0, Math.cos(PI * cut) + 0.03, 0);       // 盔緣一圈
-    k.add('head', band, m.dark, 0, y, 0.004, 0.3, 0, 0, sx * 1.012, sy, sz * 1.012);
-    k.add('head', box(0.07, 0.022, 0.045), m.dark, 0, 0.004, -0.07, -0.3, 0, 0);                     // 下巴帶
-    for (const s of [-1, 1]) k.add('head', box(0.01, 0.13, 0.022), m.dark, s * 0.082, 0.062, -0.034, -0.45, 0, s * 0.12);
-    k.add('head', box(0.05, 0.04, 0.016), m.dark, 0, 0.232, -0.119 - (full ? 0.006 : 0), 0.72, 0, 0); // 夜視鏡座的底板
-    if (!full) return;
-    k.add('head', box(0.034, 0.034, 0.026), m.metal, 0, 0.23, -0.135, 0.72, 0, 0);
-    for (const s of [-1, 1]) k.add('head', box(0.012, 0.03, 0.105), m.dark, s * 0.133, 0.165, 0.012, 0.22, 0, 0); // 側軌
-    k.add('head', box(0.09, 0.05, 0.026), m.trim2, 0, 0.125, 0.152, 0.5, 0, 0);                       // 後腦配重包
-    k.add('head', cyl(1, 1, 0.016, 14, true), m.dark, 0, y + 0.03, 0.004, 0.3, 0, 0, sx * 0.99, 1, sz * 0.99); // 盔帶
-  }
-
-  // ───────── 造型：換顏色 + 重建配件 ─────────
+  // ───────── 造型 ─────────
   applySkin(id, teamColor = this.teamColor) {
-    const key = SKINS[id] ? id : 'recruit', s = SKINS[key], m = this.mat;
+    const key = SKINS[id] ? id : 'recruit';
     if (this.skin === id && this.teamColor === teamColor && this._skinKey === key) return;
-    this.skin = id; this.teamColor = teamColor; this._skinKey = key;
-    const A = new Set(s.acc), body = s.body === null ? teamColor : s.body, head = s.head === null ? teamColor : s.head;
-    for (const t of this.tex) t.dispose(); this.tex.length = 0;
-    const setMap = (mt, map) => { if (mt.map !== map) { mt.map = map; mt.needsUpdate = true; } };
-    if (A.has('camo')) {   // 迷彩：顏色直接畫在貼圖上
-      const bt = camoTex(body, [s.trim, s.legs, head, 0x5d5335], 7), lt = camoTex(s.legs, [s.trim, body, 0x4a4228], 23);
-      bt.repeat.set(1.6, 1.6); lt.repeat.set(1.6, 1.6); this.tex.push(bt, lt);
-      setMap(m.body, bt); setMap(m.body2, bt); setMap(m.legs, lt); setMap(m.head, bt);
-      m.body.color.setHex(0xffffff); m.body2.color.setHex(0x9a9a9a); m.legs.color.setHex(0xffffff); m.head.color.setHex(0xffffff);
-    } else {
-      const f = fabricTex();
-      setMap(m.body, f); setMap(m.body2, f); setMap(m.legs, f); setMap(m.head, null);
-      m.body.color.setHex(body); m.body2.color.setHex(body).lerp(_ink, 0.66); m.head.color.setHex(head); m.legs.color.setHex(s.legs);
-    }
-    m.face.color.setHex(head).lerp(_ink, 0.8);
-    m.trim.color.setHex(s.trim);
-    const l = m.trim.color.getHSL(_hsl).l;
-    m.trim2.color.setHex(s.trim).lerp(l < 0.22 ? _white : _black, l < 0.22 ? 0.045 : 0.3);
-    m.visor.emissive.setHex(s.visor); m.visor.color.setHex(s.visor).multiplyScalar(0.25);
-    m.glow.emissive.setHex(s.glow || s.visor);
-
-    for (const me of this.accMeshes) { me.geometry.dispose(); me.parent.remove(me); }
-    const k = new Kit(this.bone);
-    // 頭部裝備：兜帽，不然就是頭盔（helmet = 全罩式 + 夜視鏡座，其他造型是輕型盔）
-    if (A.has('hood')) {
-      const hood = () => uvs(sph(1, 12, 8, PI * 0.31, PI * 0.69), 2, 1);
-      k.add('head', hood(), m.trim, 0, 0.15, 0.022, -PI / 2 - 0.3, 0, 0, 0.127, 0.165, 0.158);
-      k.add('head', flip(hood()), m.dark, 0, 0.15, 0.022, -PI / 2 - 0.3, 0, 0, 0.122, 0.16, 0.153);
-      k.add('head', cyl(0.05, 0.016, 0.1, 6), m.trim, 0, 0.268, 0.135, -2.0, 0, 0);                  // 帽尖垂在後腦
-      k.add('torso', cyl(0.105, 0.22, 0.13, 12, true), m.trim, 0, 0.292, 0.012, 0, 0, 0, 1, 1, 0.8); // 披肩
-      k.add('torso', cyl(0.1, 0.115, 0.05, 12), m.trim, 0, 0.352, 0.012, 0, 0, 0, 1, 1, 0.9);
-    } else this._helmet(k, A.has('helmet') ? m.trim : m.head, A.has('helmet'));
-    if (A.has('crest')) {   // 頭冠：從額頭到後腦的一片鰭
-      const pts = [], N = 9, a0 = 0.5, a1 = PI - 0.12;
-      for (let i = 0; i <= N; i++) { const a = lerp(a0, a1, i / N), h = 1 + 0.16 * Math.sin((i / N) * PI); pts.push([Math.cos(a) * 0.158 * h, Math.sin(a) * 0.188 * h]); }
-      for (let i = N; i >= 0; i--) { const a = lerp(a0, a1, i / N); pts.push([Math.cos(a) * 0.118, Math.sin(a) * 0.14]); }
-      const fin = prism(pts, 0.03, 0.006); fin.rotateY(PI / 2);
-      k.add('head', fin, m.trim, 0, 0.142, 0.008, 0.3, 0, 0);
-    }
-    if (A.has('horns')) for (const sd of [-1, 1]) {
-      k.add('head', cyl(0.017, 0.03, 0.09, 8), m.glow, sd * 0.098, 0.262, -0.04, -0.25, 0, -sd * 0.75);
-      k.add('head', cyl(0.004, 0.017, 0.09, 8), m.glow, sd * 0.138, 0.335, -0.058, -0.25, 0, -sd * 0.05);
-    }
-    if (A.has('pack')) {
-      this._pack(k);
-    } else if (A.has('antenna')) {
-      k.add('torso', box(0.09, 0.15, 0.05), m.trim2, 0.07, 0.15, 0.178);
-    }
-    if (A.has('antenna')) {
-      k.add('torso', cyl(0.004, 0.007, 0.6, 6), m.dark, 0.09, 0.5, 0.2, 0.1, 0, 0);
-      k.add('torso', sph(0.017, 8, 6), m.glow, 0.09, 0.8, 0.23);
-    }
-    if (A.has('pads')) for (const [sd, s2] of [['R', 1], ['L', -1]]) {   // 護肩：肩膀上的弧形甲片 + 上臂外側一片
-      k.add('ua' + sd, sph(1, 10, 5, 0, PI * 0.56), m.trim, s2 * 0.012, 0.008, 0, 0, 0, -s2 * 0.5, 0.092, 0.084, 0.098);
-      k.add('ua' + sd, cyl(1, 1, 0.012, 10), m.trim2, s2 * 0.03, -0.022, 0, 0, 0, -s2 * 0.5, 0.094, 1, 0.1);
-      k.add('ua' + sd, cyl(0.072, 0.064, 0.1, 10, true, PI / 2 * s2 - 1.25, 2.5), m.trim, 0, -0.1, 0);
-      k.add('ua' + sd, cyl(0.066, 0.062, 0.1, 10, true, PI / 2 * s2 - 1.25, 2.5), m.dark, 0, -0.1, 0);
-    }
-    if (A.has('stripes')) {   // 發光條：胸前兩道、背後一道、四肢各一圈、頭盔一圈
-      for (const s2 of [-1, 1]) k.add('torso', box(0.014, 0.21, 0.012), m.glow, s2 * 0.118, 0.11, -0.158);
-      k.add('torso', box(0.2, 0.014, 0.012), m.glow, 0, 0.225, 0.156);
-      k.add('torso', box(0.014, 0.16, 0.012), m.glow, 0, 0.1, 0.158);
-      const ring = (b, r, y) => k.add(b, cyl(r, r, 0.016, 10, true), m.glow, 0, y, 0);
-      for (const sd of ['R', 'L']) { ring('ua' + sd, 0.057, -0.13); ring('fa' + sd, 0.046, -0.15); ring('th' + sd, 0.079, -0.25); ring('sh' + sd, 0.059, -0.2); }
-      if (!A.has('hood')) k.add('head', cyl(1, 1, 0.014, 14, true), m.glow, 0, 0.19, 0.004, 0.3, 0, 0, 0.119, 1, 0.136);
-    }
-    if (A.has('camo')) {   // 偽裝：頭盔和肩上綁幾條碎布
-      const strip = [[0.06, 0.262, -0.05, 0.4], [-0.07, 0.25, 0.03, -0.5], [0.02, 0.285, 0.06, 1.2], [-0.03, 0.27, -0.08, 0.1], [0.1, 0.21, 0.04, 0.9], [-0.105, 0.2, -0.03, -0.3], [0.0, 0.23, 0.125, 0.6]];
-      strip.forEach(([x, y, z, r], i) => k.add('head', box(0.07, 0.012, 0.026), i % 2 ? m.trim : m.trim2, x, y, z, 0.3 + z * 2, r, -x * 4));
-      for (const s2 of [-1, 1]) { k.add('torso', box(0.09, 0.014, 0.03), m.trim2, s2 * 0.15, 0.304, 0.01, 0, 0.5 * s2, -s2 * 0.3); k.add('torso', box(0.07, 0.014, 0.03), m.trim, s2 * 0.12, 0.31, -0.03, 0, -0.7 * s2, -s2 * 0.2); }
-    }
-    this.backDepth = A.has('pack') ? 0.345 : 0.175;   // 仰躺時背後墊多高
-    this.accMeshes = k.flush();
+    this.skin = id; this.teamColor = teamColor;
+    for (const m of [this.mat, this.capeMat]) m.userData.U.uTeam.value.setHex(teamColor);
+    if (this._skinKey === key) return; this._skinKey = key;
+    const o = outfit(key).o; this.mat.userData.U.uWear.value = o.wear;
+    this.backDepth = o.back;   // 仰躺時背後墊多高
+    this._setGeo(); this.cloth.set(o.cape || null, o.pal);
   }
-
-  _pack(k) {
-    const m = this.mat, r = 0.03, w = 0.15, h = 0.19, pts = [];
-    for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU, cx = Math.cos(a) >= 0 ? w - r : -(w - r), cy = Math.sin(a) >= 0 ? h - r : -(h - r); pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); }
-    k.add('torso', prism(pts, 0.15, 0.02), m.trim, 0, 0.085, 0.232);
-    k.add('torso', box(0.3, 0.07, 0.165), m.trim2, 0, 0.262, 0.23, 0.12, 0, 0);                       // 上蓋
-    k.add('torso', plate(0.2, 0.17, 0.05, 0.03), m.trim2, 0, 0.02, 0.325);                           // 前袋
-    k.add('torso', cyl(0.052, 0.052, 0.31, 10), m.legs, 0, 0.345, 0.215, 0, 0, PI / 2);              // 睡墊
-    for (const s of [-1, 1]) {
-      k.add('torso', box(0.02, 0.36, 0.008), m.dark, s * 0.07, 0.09, 0.31);
-      k.add('torso', box(0.018, 0.012, 0.13), m.dark, s * 0.1, 0.345, 0.215);
-      k.add('torso', cyl(0.036, 0.036, 0.15, 8), m.trim2, s * 0.172, 0.0, 0.225);                    // 側袋
-    }
-  }
+  _setGeo() { this._lod = false; const f = outfit(this._skinKey); this.mesh.geometry = this.far ? f.lo : f.geo; }
 
   setColor(c) { this.applySkin(this.skin || 'recruit', c); }
   setThird() { /* 保留給之後用 */ }
@@ -502,7 +219,7 @@ export class RemotePlayer {
   revive() {
     this.dead = false; this.deadT = 0; this.deadW = 0; this.emoteId = null; this.emoteT = 0; this.emW = 0; this.throwT = -1; this.meleeT = -1;
     this.kick = 0; this.land = 0; this.air = 0; this.flash = 0;
-    for (const m of this._flashMats) m.emissive.setScalar(0);
+    this._setFlash(0); this.cloth.reset();
     this.fall.position.set(0, 0, 0); this.fall.rotation.set(0, 0, 0); this.rig.rotation.set(0, 0, 0);
     this._pose(0);
   }
@@ -536,7 +253,7 @@ export class RemotePlayer {
     }
     this.cr += ((this.crouched ? 1 : 0) - this.cr) * Math.min(1, dt * 14);
     this.group.position.copy(this.pos);
-    this.group.rotation.y = this.yaw;
+    this.group.rotation.y = this.showYaw ?? this.yaw;   // showYaw：造型選單的展示台自己轉
     const mx = this.pos.x - this.lastPos.x, mz = this.pos.z - this.lastPos.z;
     const sp = Math.hypot(mx, mz) / Math.max(dt, 1e-3);
     this.speed = lerp(this.speed, Math.min(sp, 14), Math.min(1, dt * 10));
@@ -565,9 +282,13 @@ export class RemotePlayer {
 
     if (this.flash > 0 || this._flashOn) {
       this.flash -= dt; const e = Math.max(0, this.flash) * 4; this._flashOn = e > 0;
-      for (const m of this._flashMats) m.emissive.setScalar(e);
+      this._setFlash(e);
     }
+    HT.value = performance.now() / 1000 % 3600;
+    if (this._lod) this._setGeo();
+    this.cloth.update(dt, this);
   }
+  _setFlash(e) { this.mat.userData.U.uFlash.value = e; this.capeMat.userData.U.uFlash.value = e; }
 
   // ───────── 每一幀擺姿勢 ─────────
   _pose() {
@@ -751,6 +472,14 @@ export class RemotePlayer {
     ik2(this.armL.up, this.armL.lo, _sL, _t2, _t3, UARM, FARM, 1);
     freeHand(_q2, this.armL.lo.quaternion, P.lPalm).slerp(_qH, wL);
     this.armL.end.quaternion.copy(this.armL.lo.quaternion).invert().multiply(_q2);
+
+    // ── 肩甲：在胸口和上臂之間折衷；裙甲：被大腿頂開 ──
+    _q.setFromAxisAngle(_Y, blade);
+    this.bone.spR.position.copy(_sR); this.bone.spR.quaternion.copy(_q).slerp(this.armR.up.quaternion, 0.42); this.bone.spL.position.copy(_sL); this.bone.spL.quaternion.copy(_q).slerp(this.armL.up.quaternion, 0.42);
+    _qk.copy(pel.quaternion).invert(); const B = this.bone;
+    _t.set(0, -1, 0).applyQuaternion(this.legR.up.quaternion).applyQuaternion(_qk); _t2.set(0, -1, 0).applyQuaternion(this.legL.up.quaternion).applyQuaternion(_qk);
+    const aR = Math.atan2(-_t.z, Math.max(0.02, -_t.y)), aL = Math.atan2(-_t2.z, Math.max(0.02, -_t2.y)), oR = Math.atan2(_t.x, Math.max(0.2, -_t.y)), oL = Math.atan2(-_t2.x, Math.max(0.2, -_t2.y));
+    B.kF.rotation.x = Math.max(0.04, aR, aL) * 0.92; B.kB.rotation.x = Math.min(-0.03, aR, aL) * 0.92; B.kR.rotation.set(aR * 0.5, 0, Math.max(0.05, oR * 0.8 + 0.05)); B.kL.rotation.set(aL * 0.5, 0, -Math.max(0.05, oL * 0.8 + 0.05));
 
     // ── 頭：瞄準時跟著視線，其餘跟著身體 ──
     _q.setFromEuler(_e.set(hdX, hdY, hdZ, 'YXZ'));

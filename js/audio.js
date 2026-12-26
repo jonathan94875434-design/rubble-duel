@@ -216,6 +216,7 @@ const SURF = {
   wood:     { th: 200, thT: 0.028, tg: 1, sc: 820, sq: 2.2, scT: 0.026, sg: 0.6, ck: 0.12, ring: [[236, 0.04, 1], [518, 0.025, 0.5]], rg: 0.6 },
   dirt:     { th: 105, thT: 0.03, tg: 1, sc: 900, sq: 0.6, scT: 0.03, sg: 0.4, grit: [500, 0.003, 2400], gg: 0.35 },
   sand:     { th: 90, thT: 0.034, tg: 0.6, sc: 3300, sq: 0.6, scT: 0.05, sg: 0.8, soft: 0.012, grit: [900, 0.002, 5200], gg: 0.25 },
+  water:    { th: 130, thT: 0.03, tg: 0.45, sc: 780, sq: 0.7, scT: 0.075, sg: 0.9, soft: 0.006, grit: [700, 0.006, 1500], gg: 0.75 },
   rock:     { th: 170, thT: 0.016, tg: 0.9, sc: 2400, sq: 1, scT: 0.012, sg: 0.5, ck: 0.5, grit: [350, 0.004, 3200], gg: 0.3 },
 };
 // 呼叫端傳方塊名稱也認得
@@ -509,6 +510,11 @@ const LOOPS = {
     };
     return d.fin([ch(), ch()], 0.85, 0);
   },
+  river: (d) => stream(520, 1.0)(d),
+  falls(d) {                                                                                // 瀑布：很滿的水聲
+    const T = 6, ch = () => { const x = d.z(T), a = d.lfo(0.4); d.add(x, d.mul(d.bp(d.noise(T), 380, 0.45), (t) => 0.85 + 0.15 * a(t), 64), 0.8); d.add(x, d.bp(d.noise(T), 1500, 0.5), 0.45); d.add(x, d.lp(d.noise(T), 120), 0.4); d.add(x, d.hp(d.noise(T), 4200), 0.10); return d.loopify(x, 0.5); };
+    return d.fin([ch(), ch()], 0.8, 0);
+  },
   hiss(d) {                                                                                 // 煙霧彈持續噴煙
     const T = 3.4, ch = () => { const x = d.z(T), fl = d.lfo(5); d.add(x, d.mul(d.bp(d.noise(T), 2800, 0.7), (t) => 0.85 + 0.15 * fl(t), 64), 0.8); d.add(x, d.hp(d.noise(T), 5500), 0.3); return d.loopify(x, 0.4); };
     return d.fin([ch(), ch()], 0.6, 0);
@@ -585,7 +591,48 @@ function caveDrips(d) {
   return d.fin([d.loopify(L, 0.5), d.loopify(R, 0.5)], 0.8, 0);
 }
 // g = 整體音量；L = [[烘焙函式, 這層的音量], …]
+// 流水：低的水流聲＋一顆一顆的水泡、水花
+const stream = (lo, g) => (d) => {
+  const T = 8, ch = () => {
+    const y = d.z(T), a = d.lfo(0.21), b = d.lfo(0.63); d.add(y, d.mul(d.bp(d.noise(T), lo, 0.55), (t) => 0.75 + 0.25 * a(t), 64), 0.7); d.add(y, d.mul(d.bp(d.noise(T), 1700, 0.7), (t) => 0.65 + 0.35 * b(t), 64), 0.32);
+    for (let i = 0; i < 70; i++) { const f = d.rnd(380, 1500); d.add(y, d.dec(d.sine(0.09, f, f * d.rnd(1.2, 1.7), 0.02), 0.018, 0.002), d.rnd(0.05, 0.22) * g, d.rnd(0, T - 0.6)); }
+    return d.loopify(y, 0.5);
+  };
+  return d.fin([ch(), ch()], 0.8, 0);
+};
+// 鳥叫：幾種不同的短句，左右遠近都不同
+function birds(d) {
+  const T = 13, L = d.z(T), R = d.z(T);
+  for (let i = 0; i < 9; i++) {
+    const at = d.rnd(0.1, T - 2), pn = d.r(), g = d.rnd(0.18, 0.8), k = Math.floor(d.r() * 3), f = d.rnd(2300, 4300), n = k === 0 ? 3 + Math.floor(d.r() * 4) : k === 1 ? 2 : 6;
+    for (let j = 0; j < n; j++) { const s = k === 0 ? d.dec(d.sine(0.12, f * d.rnd(0.95, 1.05), f * 1.35, 0.03), 0.030, 0.006) : k === 1 ? d.dec(d.sine(0.28, f * (j ? 0.78 : 1), f * (j ? 0.72 : 1.04), 0.09), 0.09, 0.02) : d.dec(d.sine(0.05, f * 1.2, f * 0.9, 0.015), 0.013, 0.003), a = at + j * (k === 0 ? 0.13 : k === 1 ? 0.30 : 0.062); for (const [dl, eg] of [[0, 1], [0.11, 0.18], [0.24, 0.09]]) { d.add(L, s, g * eg * (1 - pn * 0.8), a + dl); d.add(R, s, g * eg * (0.2 + pn * 0.8), a + dl); } }
+  }
+  return d.fin([d.loopify(L, 0.5), d.loopify(R, 0.5)], 0.7, 0);
+}
+// 晚上的蟲鳴
+function crickets(d) {
+  const T = 7.5, ch = (f0) => { const y = d.z(T); for (let v = 0; v < 3; v++) { const f = f0 * (1 + v * 0.13), per = d.rnd(0.55, 0.95), ph = d.r() * per, g = [0.5, 0.32, 0.2][v]; for (let t = ph; t < T - 0.4; t += per) for (let j = 0; j < 4; j++) d.add(y, d.dec(d.sine(0.035, f, f * 1.01, 0.02), 0.012, 0.004), g, t + j * 0.045); } d.add(y, d.bp(d.noise(T), 5200, 3), 0.05); return d.loopify(y, 0.5); };
+  return d.fin([ch(3900), ch(4300)], 0.6, 0);
+}
+const rainBed = (heavy) => (d) => {
+  const T = 7, ch = () => { const y = d.z(T), a = d.lfo(0.17); d.add(y, d.mul(d.hp(d.noise(T), 1400), (t) => 0.8 + 0.2 * a(t), 64), 0.40); d.add(y, d.bp(d.noise(T), 480, 0.5), heavy ? 0.55 : 0.22); d.add(y, d.bp(d.grains(T, heavy ? 420 : 220, 0.003), 2600, 0.6), 0.5); d.add(y, d.bp(d.grains(T, 36, 0.007), 900, 0.9), 0.4); return d.loopify(y, 0.5); };
+  return d.fin([ch(), ch()], 0.8, 0);
+};
+const hush = (d) => { const T = 9, ch = () => { const y = d.z(T), a = d.lfo(0.11); d.add(y, d.mul(d.lp(d.noise(T), 420), (t) => 0.6 + 0.4 * a(t), 64), 0.8); d.add(y, d.bp(d.noise(T), 900, 1.2), 0.12); return d.loopify(y, 0.5); }; return d.fin([ch(), ch()], 0.7, 0); };
+function treeBuf(d) { const T = 2.8, x = d.z(T); d.add(x, d.bp(d.grains(0.9, 60, 0.006, (t) => Math.exp(-t / 0.4)), 700, 0.8), 0.9); d.add(x, d.dec(d.bp(d.noise(0.2), 480, 1.4), 0.05, 0.001), 0.8); d.add(x, d.swell(d.hp(d.noise(1.6), 1800), 0.9, 0.35), 0.4, 0.2); d.add(x, d.dec(d.lp(d.noise(0.7), 170), 0.16, 0.003), 1.5, 1.45); d.add(x, d.dec(d.hp(d.grains(0.9, 160, 0.004), 1300), 0.28, 0.004), 0.5, 1.45); return d.fin(x, 0.9, 0.08); }
+// 雷聲：先裂開、再一路滾到遠處
+function thunderBuf(d) {
+  const T = 5.2, M = d.z(T); d.add(M, d.dec(d.hp(d.noise(0.5), 700), 0.09, 0.004), 0.5); d.add(M, d.dec(d.bp(d.grains(0.7, 90, 0.004), 1500, 0.5), 0.22, 0.004), 0.6);
+  for (let i = 0; i < 9; i++) { const at = i * 0.34 + d.rnd(0, 0.26); d.add(M, d.swell(d.lp(d.noise(1.5), d.rnd(70, 210)), 0.09, d.rnd(0.25, 0.55)), 1.25 * Math.exp(-at / 1.6), at); } d.sat(M, 1.5);
+  const ch = (a) => { const x = M.slice(); d.put(x, d.lp(M.slice(), 260), 0.4, a); return x; }; return d.fin([ch(0.17), ch(0.26)], 0.95, 0.2);
+}
 const AMB = {
+  river:  { g: 0.085, L: [[stream(420, 0.7), 0.45], [birds, 0.8]] },
+  gale:   { g: 0.13, L: [[windBed(520, 320, 0.8, 0.35, 0.5), 1], [gusts(500, 1300, 5), 0.8]] },
+  rain:   { g: 0.12, L: [[rainBed(false), 1], [windBed(380, 160, 0.8, 0.15, 0), 0.25]] },
+  storm:  { g: 0.16, L: [[rainBed(true), 1], [gusts(420, 1000, 5), 0.6]] },
+  night:  { g: 0.075, L: [[crickets, 0.9], [stream(360, 0.5), 0.45]] },
+  snow:   { g: 0.075, L: [[hush, 1], [gusts(600, 1200, 7), 0.25]] },
   wind:   { g: 0.1, L: [[windBed(430, 260, 0.9, 0.2, 0), 1], [gusts(700, 1500, 6), 0.45]] },
   desert: { g: 0.1, L: [[windBed(560, 300, 0.8, 0.1, 0.8), 1], [flurries, 0.4]] },
   harbor: { g: 0.085, L: [[harborBed, 1], [harborEv, 0.4]] },
@@ -815,6 +862,9 @@ export class Sfx {
   }
   jump() { this._one('jump', jumpBuf, { g: 0.12, rate: rr(0.94, 1.06) }); }
   land(surface) { if (this.ctx) this._foot(surface, true, 0.24, 0); }
+  // 樹被打斷：木頭裂開、枝葉刷下來、砸到地上
+  treeFall(dist = 0, pan = 0) { if (!this.ctx) return; const a = Math.max(0, 1 - dist / 60); if (a > 0) this._play(this._b('tree', treeBuf, true), { g: 0.75 * a * a, pan, lp: dist > 12 ? 1400 + 7000 * a : 0 }); }
+  thunder(gain = 1, pan = 0) { if (this.ctx) this._play(this._b('thunder:' + this._var('thunder', 2), thunderBuf, true), { g: 0.55 * gain, pan, rate: rr(0.9, 1.08) }); }
   step(surface) { if (this.ctx) this._foot(surface, false, 0.13, (this._ft = !this._ft) ? -0.1 : 0.1); }   // 左右腳輪流
   // 對手的腳步聲：22 公尺內聽得到，越近越大聲、越遠越悶，有左右方向
   stepRemote(dist, pan, surface) { if (!this.ctx) return; const a = Math.max(0, 1 - dist / 22); if (a > 0) this._foot(surface, false, 0.42 * a, pan, 1600 + 7000 * a); }

@@ -5,7 +5,7 @@ import { MAPS, base, encodeMap, decodeMap, registerCustom, saveMapCode } from '.
 import { clamp } from './util.js';
 
 // 編輯器裡可以放的方塊（基岩和外圍牆不給放）
-export const PALETTE = [B.CONCRETE, B.BRICK, B.WOOD, B.METAL, B.PLASTER, B.SAND, B.ROCK, B.CONT_R, B.CONT_B, B.CONT_Y, B.SHEET, B.SANDBAG, B.TILE, B.GROUND, B.GRASS, B.SANDGROUND, B.DIRT];
+export const PALETTE = [B.CONCRETE, B.BRICK, B.WOOD, B.METAL, B.PLASTER, B.SAND, B.ROCK, B.CONT_R, B.CONT_B, B.CONT_Y, B.SHEET, B.SANDBAG, B.TILE, B.GROUND, B.GRASS, B.SANDGROUND, B.DIRT, B.STONE, B.RUBBLE];
 export const SYM = [['none', '不對稱'], ['rot', '旋轉對稱（兩邊公平）'], ['mir', '鏡像對稱']];
 const GROUNDS = { asphalt: B.GROUND, grass: B.GRASS, sand: B.SANDGROUND, rock: B.ROCK };
 const m = (c) => (c + 0.5) * BS;

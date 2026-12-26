@@ -25,16 +25,18 @@ export class Minimap {
     if (this.base.width !== this.w.X || this.base.height !== this.w.Z) {          // 換到不同大小的地圖
       this.base.width = this.w.X; this.base.height = this.w.Z; this.img = this.bctx.createImageData(this.w.X, this.w.Z);
     }
-    const w = this.w, { X, Y, Z, types } = w, d = this.img.data;
+    const w = this.w, { X, Y, Z, types, wl } = w, d = this.img.data;
     for (let z = 0; z < Z; z++) for (let x = 0; x < X; x++) {
       let y = Y - 1, t = 0;
       for (; y >= 0; y--) { t = types[x + X * (z + Z * y)]; if (t) break; }
       const o = (x + X * z) * 4;
       if (!t) { d[o] = d[o + 1] = d[o + 2] = 0; d[o + 3] = 255; continue; }
+      const W = wl[x + X * z]; if (W > (y + 1) * BS) { const q = 1 - 0.22 * Math.min(2, W - (y + 1) * BS); d[o] = 52 * q; d[o + 1] = 112 * q; d[o + 2] = 138 * q; d[o + 3] = 255; continue; }   // 水：藍綠色，越深越暗
       const c = BLOCK[t].color, k = BLOCK[t].hp === Infinity && y > 4 ? 0.5 : 0.62 + 0.5 * (y / Y);
       d[o] = Math.min(255, Math.pow(c[0], 0.45) * 255 * k); d[o + 1] = Math.min(255, Math.pow(c[1], 0.45) * 255 * k); d[o + 2] = Math.min(255, Math.pow(c[2], 0.45) * 255 * k); d[o + 3] = 255;
     }
     this.bctx.putImageData(this.img, 0, 0);
+    for (const q of w.trees) if (!q.gone) { this.bctx.fillStyle = q.sp === 'dead' ? 'rgba(92,74,54,.75)' : 'rgba(52,92,38,.8)'; this.bctx.beginPath(); this.bctx.arc(q.x / BS, q.z / BS, q.sp === 'dead' ? 1.2 : 2.4, 0, 6.283); this.bctx.fill(); }   // 樹
     this.rev = w.rev;
   }
 

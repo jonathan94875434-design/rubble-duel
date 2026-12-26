@@ -97,7 +97,7 @@ await waitPhase('playing', 12000);
 ok('第 2 局開始，玩家帶著強化', (await page.evaluate(() => __game.gs.p[0].bf.length)) === 1 && (await page.evaluate(() => __game.round)) === 2);
 // 玩家用狙擊殺 bot（爆頭）
 await page.evaluate(() => { __game.bot.fire = () => {}; __game.combat.setLoadout({ p: 'sniper', s: 'pistol' }, []); });
-const aimHead = () => { const g = __game, p = g.player, r = g.remote.pos; p.pos.set(r.x + 5, r.y, r.z + 0.01); p.vel.set(0, 0, 0); const dx = r.x - p.pos.x, dy = r.y + 1.62 - (p.pos.y + 1.62), dz = r.z - p.pos.z, l = Math.hypot(dx, dy, dz); p.yaw = Math.atan2(-dx, -dz); p.pitch = Math.asin(dy / l); g.mouse.r = true; };
+const aimHead = () => { const g = __game, p = g.player, r = g.remote.pos; let q = [r.x + 5, r.z + 0.01]; for (let k = 0; k < 24; k++) { const t = (k % 12) * 0.5236 + 0.002, D = k < 12 ? 5 : 3, x = r.x + Math.cos(t) * D, z = r.z + Math.sin(t) * D; if (!p.collides(x, r.y + 0.02, z) && !g.world.raycast(x, r.y + 1.62, z, -Math.cos(t), 0, -Math.sin(t), D)) { q = [x, z]; break; } } p.pos.set(q[0], r.y + 0.02, q[1]); p.vel.set(0, 0, 0); const dx = r.x - p.pos.x, dy = r.y + 1.62 - (p.pos.y + 1.62), dz = r.z - p.pos.z, l = Math.hypot(dx, dy, dz); p.yaw = Math.atan2(-dx, -dz); p.pitch = Math.asin(dy / l); g.mouse.r = true; };
 for (let i = 0; i < 8 && (await page.evaluate(() => __game.phase)) === 'playing'; i++) { await page.evaluate(aimHead); await sleep(500); await page.evaluate(aimHead); await page.evaluate(() => { __game.mouse.lp = true; }); await sleep(700); }
 await waitPhase('roundEnd', 5000); await sleep(300);
 const res2 = await page.evaluate(() => ({ res: __game.gs.res, sc: __game.gs.p.map((p) => p.sc), bf: __game.gs.p.map((p) => p.bf) }));

@@ -17,6 +17,8 @@
     "rogue:peer": "node rogue-duel.mjs shots peer",
     "horde": "node horde.mjs shots",
     "horde:peer": "node horde.mjs shots peer",
+    "terrain": "node terrain.mjs",
+    "nature": "node nature.mjs",
     "look": "node look.mjs shots",
     "audio": "node audio-check.mjs"
   },

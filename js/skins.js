@@ -1,17 +1,27 @@
 // 造型。全部一開始就能用，純外觀、不影響數值。
 //
-// 角色：body/head 寫 null 代表用隊伍色（房主橘、訪客藍）
-//       acc 是配件：hood 兜帽、helmet 頭盔、pack 背包、pads 護肩、antenna 天線、
-//                   crest 頭冠、horns 角、stripes 發光條紋、camo 迷彩塊
+// 模型長什麼樣子寫在 outfits.js（同一個代號）。這裡是選單和第一人稱的手要用的資料：
+//   desc 一句話介紹、c 選單的代表色 [主色, 重點色]（null = 隊伍色：房主橘、訪客藍）
+//   arm 第一人稱的手：s 袖子、g 手套、p 前臂甲、t 鑲邊（都是 outfits.js 那套造型的色票名稱）、st 前臂甲的樣式、glow 發光條
 export const SKINS = {
-  recruit: { name: '新兵', body: null, head: null, trim: 0x23262d, legs: 0x23262d, visor: 0xfff2c4, acc: [] },
-  shadow: { name: '暗影', body: 0x16181d, head: 0x16181d, trim: 0x3a1010, legs: 0x0d0e11, visor: 0xff3030, acc: ['hood'] },
-  desert: { name: '沙漠遊騎兵', body: 0xb89868, head: 0xb89868, trim: 0x6b5433, legs: 0x7a6240, visor: 0x1a1a1a, acc: ['helmet', 'pack'] },
-  arctic: { name: '雪地', body: 0xdfe6ee, head: 0xdfe6ee, trim: 0x8fa3b8, legs: 0xaab6c4, visor: 0x39c6ff, acc: ['helmet', 'pads'] },
-  jungle: { name: '叢林', body: 0x3d5a2a, head: 0x4a6b33, trim: 0x22331a, legs: 0x2c3b1e, visor: 0xc8ff7a, acc: ['pack', 'camo'] },
-  gold: { name: '黃金', body: 0xd4a017, head: 0xd4a017, trim: 0x7a1414, legs: 0x1c1c1c, visor: 0xffffff, acc: ['crest', 'pads'] },
-  neon: { name: '霓虹', body: 0x1b1630, head: 0x1b1630, trim: 0xff2bd6, legs: 0x120f22, visor: 0x00ffe0, glow: 0x00ffe0, acc: ['stripes', 'antenna'] },
-  lava: { name: '熔岩', body: 0x241410, head: 0x241410, trim: 0x3a1a10, legs: 0x160c0a, visor: 0xffa020, glow: 0xff5a1a, acc: ['horns', 'stripes'] },
+  recruit: { name: '新兵', desc: '隊伍色作戰服，頭盔與插板背心', c: [null, 0x2c3037], arm: { s: 'arm', g: 'glove', p: 'gun', t: 'dark', st: 'plate' } },
+  shadow: { name: '暗影', desc: '尖帽兜與紅眼面具，交叉皮帶掛滿飛刀', c: [0x453e4b, 0xff2618], arm: { s: 'arm', g: 'glove', p: 'leather', t: 'metal', st: 'strap' } },
+  desert: { name: '沙漠遊騎兵', desc: '纏頭巾、銅框風鏡、扛著睡墊的大背包', c: [0xd8c094, 0xffa638], arm: { s: 'arm', g: 'glove', p: 'leather', t: 'brass', st: 'strap' } },
+  arctic: { name: '雪地', desc: '毛邊厚大衣、鏡面雪鏡，背上一支冰鎬', c: [0xe8eef3, 0x58d0ff], arm: { s: 'coat', g: 'glove', p: 'plate', t: 'blue', st: 'fur' } },
+  jungle: { name: '叢林', desc: '闊邊帽插滿葉子，偽裝網披肩與開山刀', c: [0x74833f, 0xb8ff5e], arm: { s: 'arm', g: 'glove', p: 'rope', t: 'pouch', st: 'wrap' } },
+  gold: { name: '黃金', desc: '雕花黃金甲、紅色羽冠、太陽紋披風', c: [0xf2b63c, 0xb8141e], arm: { s: 'arm', g: 'glove', p: 'eng', t: 'white', st: 'plate' } },
+  neon: { name: '霓虹', desc: '賽車頭盔與亮漆裝甲，光條沿著身體跑', c: [0x352a72, 0x00ffe0], arm: { s: 'arm', g: 'glove', p: 'shell', t: 'pink', st: 'plate', glow: 'glow' } },
+  lava: { name: '熔岩', desc: '龜裂黑岩裡流著岩漿，燃燒的彎角', c: [0x3c302b, 0xff5a14], arm: { s: 'arm', g: 'glove', p: 'rock', t: 'iron', st: 'spike' } },
+  samurai: { name: '赤備武者', desc: '鍬形兜、鬼面甲、編繩大袖，腰間兩把刀', c: [0xa8141c, 0xf0b440], arm: { s: 'arm', g: 'glove', p: 'lacq', t: 'gold', st: 'plate' } },
+  ninja: { name: '疾風忍者', desc: '額鐵與面罩，兩條長圍巾跟著身體飛', c: [0x3f4f82, 0x5affe6], arm: { s: 'arm', g: 'glove', p: 'wrap', t: 'plate', st: 'wrap' } },
+  cyber: { name: '義體浪人', desc: '霓虹莫霍克、高領夾克，左手是整支機械臂', c: [0xe0b41c, 0xff3a8c], arm: { s: 'jacket', g: 'glove', p: 'dark2', t: 'chrome', st: 'strap', glow: 'glow', left: { s: 'carbon', g: 'chrome', p: 'chrome', t: 'carbon', st: 'mech', glow: 'glowP' } } },
+  mecha: { name: '鋼殼機兵', desc: '稜角大裝甲、單眼感測器、雙推進器', c: [0xeceef0, 0x1f4fa0], arm: { s: 'arm', g: 'glove', p: 'white', t: 'blue', st: 'mech', glow: 'glow' } },
+  reaper: { name: '冥府使者', desc: '骷髏面具與破爛斗篷，胸前肋骨，背著鐮刃', c: [0x4b4f60, 0x3dffc0], arm: { s: 'cloak', g: 'glove', p: 'bone', t: 'dark', st: 'bone' } },
+  dragon: { name: '龍騎士', desc: '翠綠龍鱗、龍首盔、爪痕披風', c: [0x36a383, 0xe6a93c], arm: { s: 'arm', g: 'glove', p: 'plate', t: 'gold', st: 'spike' } },
+  aurora: { name: '極光騎士', desc: '冰晶裝甲映著極光，水晶冠與肩晶', c: [0xd4ecf6, 0x7afff0], arm: { s: 'arm', g: 'glove', p: 'ice', t: 'chrome', st: 'plate', glow: 'glow' } },
+  fox: { name: '狐面劍客', desc: '白狐面具、紅羽織、注連繩與三條尾巴', c: [0xb51f2e, 0xf6f1e6], arm: { s: 'haori', g: 'glove', p: 'trim', t: 'rope', st: 'sleeve' } },
+  astro: { name: '星塵太空人', desc: '金色面鏡、厚太空衣、維生背包', c: [0xf2f4f6, 0xff6a1c], arm: { s: 'arm', g: 'glove', p: 'ring', t: 'orange', st: 'suit' } },
+  elite: { name: '黑曜特戰', desc: '四眼夜視鏡、防毒面具、碳纖甲描金線', c: [0x565a64, 0xe8ae40], arm: { s: 'arm', g: 'glove', p: 'carbon', t: 'gold', st: 'plate' } },
 };
 export const SKIN_IDS = Object.keys(SKINS);
 
@@ -25,6 +35,10 @@ export const WSKINS = {
   gold: { name: '黃金', color: 0xd4a017 },
   neon: { name: '霓虹', color: 0x1b1630, glow: 0x00ffe0 },
   toxic: { name: '毒液', color: 0x2b3a18, glow: 0x9dff2e },
+  onyx: { name: '曜金', color: 0x2f323b },
+  lacquer: { name: '朱漆', color: 0xb0141c },
+  pearl: { name: '珠光', color: 0xf1ece8 },
+  aurora: { name: '極光', color: 0x3f6f9a, glow: 0x7afff0 },
 };
 export const WSKIN_IDS = Object.keys(WSKINS);
 

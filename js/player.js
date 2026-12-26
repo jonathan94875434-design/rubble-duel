@@ -77,7 +77,8 @@ export class Player {
     let wx = -sin * inp.f + cos * inp.r, wz = -cos * inp.f - sin * inp.r;
     const wl = Math.hypot(wx, wz);
     if (wl > 1e-5) { wx /= wl; wz /= wl; }
-    const maxS = P.SPEED * inp.speed * (this.crouched && this.onGround ? P.CROUCH_SPEED : 1);
+    this.wet = this.onGround || v.y <= 0 ? this.world.wade(this.pos.x, this.pos.y, this.pos.z) : 0;      // 腳泡在水裡多深（公尺）；越深走得越慢，最多慢 22%
+    const maxS = P.SPEED * inp.speed * (this.crouched && this.onGround ? P.CROUCH_SPEED : 1) * (1 - 0.22 * Math.min(1, Math.max(0, (this.wet - 0.12) / 0.4)));
 
     // 跳：放在摩擦之前，落地瞬間起跳就不會被摩擦吃掉速度（連跳的關鍵）
     if (this.onGround) this.coyote = P.COYOTE; else this.coyote = Math.max(0, this.coyote - dt);

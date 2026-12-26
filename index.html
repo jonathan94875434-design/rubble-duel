@@ -247,18 +247,27 @@
     </div>
   </section>
 
-  <!-- 造型衣櫃（右邊是 3D 預覽） -->
+  <!-- 造型衣櫃（左邊分頁挑選，右邊是可以拖曳轉身的 3D 預覽） -->
   <section id="scr-locker" class="screen side hidden">
     <div class="panel locker">
-      <h2>造型</h2>
-      <p class="hint">純外觀，不影響數值。對手看到的就是你選的樣子。</p>
-      <h3>角色</h3><div id="lk-skins" class="swatches"></div>
-      <h3>武器塗裝</h3><div id="lk-wskins" class="swatches"></div>
-      <h3>刀與特殊塗裝 <small>補給箱抽到的，點一下裝上／卸下</small></h3><div id="lk-items" class="lkitems"></div>
-      <h3>噴漆（對戰中按 <b id="lk-spraykey"></b> 噴在牆上）</h3><div id="lk-sprays" class="sprays"></div>
-      <h3>表情動作（對戰中按 <b id="lk-emotekey"></b>，點一下可以預覽）</h3><div id="lk-emotes" class="emotes"></div>
+      <header class="lk-head"><h2>造型</h2><p class="hint">純外觀，不影響數值。對手看到的就是你選的樣子。</p></header>
+      <nav id="lk-tabs" class="lk-tabs">
+        <button class="on" data-pg="skin">角色</button><button data-pg="wskin">武器塗裝</button><button data-pg="items">刀與特殊塗裝</button><button data-pg="extra">噴漆與動作</button>
+      </nav>
+      <div class="lk-pages">
+        <div class="lk-pg on" data-pg="skin"><div id="lk-skins" class="lk-roster"></div></div>
+        <div class="lk-pg" data-pg="wskin"><div id="lk-wskins" class="lk-guns"></div></div>
+        <div class="lk-pg" data-pg="items"><h3>補給箱抽到的，點一下裝上／卸下</h3><div id="lk-items" class="lkitems"></div></div>
+        <div class="lk-pg" data-pg="extra">
+          <h3>噴漆（對戰中按 <b id="lk-spraykey"></b> 噴在牆上）</h3><div id="lk-sprays" class="sprays"></div>
+          <h3>表情動作（對戰中按 <b id="lk-emotekey"></b>，點一下可以預覽）</h3><div id="lk-emotes" class="emotes"></div>
+        </div>
+      </div>
       <div class="actions"><button id="btn-locker-back" class="btn primary">完成</button></div>
     </div>
+    <div id="lk-stage" class="lk-stage"></div>
+    <div class="lk-plate"><b id="lk-name"></b><span id="lk-desc"></span></div>
+    <p class="lk-turn">拖曳可以轉身</p>
   </section>
 
   <!-- 補給箱（抽獎）：抽獎券開箱、轉盤動畫、收藏 -->

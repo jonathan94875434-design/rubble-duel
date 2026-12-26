@@ -1,10 +1,11 @@
 import { BS, WORLD } from './config.js';
 import { store } from './util.js';
+import { Land, noise, rnd } from './terrain.js';
 
 // 方塊代號（跟 world.js 的 B 一致，這裡重寫一份避免循環引用）
 const AIR = 0, BEDROCK = 1, GROUND = 2, CONCRETE = 3, BRICK = 4, WOOD = 5, METAL = 6, WALL = 7,
   CONT_R = 8, CONT_B = 9, CONT_Y = 10, SAND = 11, SANDGROUND = 12, PLASTER = 13, ROCK = 14,
-  GRASS = 15, TILE = 16, SHEET = 17, SANDBAG = 18, DIRT = 19;
+  GRASS = 15, TILE = 16, SHEET = 17, SANDBAG = 18, DIRT = 19, STONE = 20, RUBBLE = 22;
 
 // 每張地圖的「地面高度」（站立的那一格，單位：方塊）。地面越高，底下能挖的空間越多
 const GP = 3, GL = 9, GY = 3, QLO = 7, QHI = 13;
@@ -350,10 +351,57 @@ function quarryRing(w) {
   M(120, LO, 46, 123, LO + 2, 48, WOOD);
 }
 
-function buildPlazaV2(w) { base(w, GROUND, GP); buildPlaza(shifted(w)); plazaRing(w); }
-function buildLanesV2(w) { base(w, SANDGROUND, GL); buildLanes(shifted(w)); lanesRing(w); }
-function buildYardV2(w) { base(w, GROUND, GY); buildYard(shifted(w)); yardRing(w); }
-function buildQuarryV2(w) { base(w, ROCK, QLO); buildQuarry(shifted(w)); quarryRing(w); }
+// 要保持平坦的地方：出生點旁邊 2.5 公尺、地上的補給品旁邊 1.5 公尺
+const flat = (id, G) => { const M = MAPS[id]; return [...M.spawns.map((s) => [s.x / BS, s.z / BS, 5]), ...M.pickups.filter((p) => Math.abs(p.y - G * BS) < 0.3).map((p) => [p.x / BS, p.z / BS, 3])]; };
+
+// 廣場：炸出來的彈坑、從牆邊垮下來的瓦礫坡、鐘樓和破房子的牆頭崩掉一塊、草從柏油裂縫長出來、水管破掉積了一池水
+function buildPlazaV2(w) {
+  base(w, GROUND, GP); buildPlaza(shifted(w)); plazaRing(w); const G = GP, L = new Land(w, G, 'rot', 1, flat('plaza', G)), out = (x, z) => x < 20 || z < 20 || x > 107 || z > 107;
+  L.ruin(2, 2, 14, 14, G + 15, 7, 0.2); L.ruin(20, 2, 32, 14, G + 9, 6, 0.2); L.ruin(36, 2, 47, 13, G + 5, 4, 0.2); L.ruin(2, 20, 14, 32, G + 9, 6, 0.2); L.ruin(2, 37, 13, 48, G + 5, 4, 0.2); L.ruin(40, 26, 41, 41, G + 3, 4); L.ruin(26, 40, 41, 41, G + 3, 4); L.ruin(98, 11, 108, 12, G + 1, 2); L.ruin(60, 40, 67, 41, G + 3, 3);
+  for (const [x, z, r, h, rz] of [[16, 12, 3.6, 3, 5], [34, 8, 3, 3, 4], [49, 6, 3, 2, 4], [17, 27, 3.5, 3, 5], [15, 41, 3, 3, 4], [42, 37, 3.4, 3, 4], [70, 24, 4, 3, 3.4], [92, 7, 5, 4, 5], [40, 55, 3, 2, 4]]) L.pile(x, z, r, h, RUBBLE, RUBBLE, rz);
+  L.pond(76, 34, 6.5, { rz: 4.6, bed: DIRT, shore: RUBBLE }); L.pond(24, 62, 4.6, { rz: 6, bed: DIRT, shore: DIRT });
+  for (const [x, z, r] of [[56, 24, 3.6], [28, 74, 3.4], [88, 44, 4], [62, 34, 3], [108, 30, 3.4], [22, 90, 3.6], [46, 72, 3]]) L.crater(x, z, r, 1, DIRT, RUBBLE);
+  L.relief({ up: 2, f: 0.085, bias: -0.02, top: GRASS, fill: DIRT, margin: 2.5, zone: out }); L.relief({ up: 1, f: 0.11, bias: -0.12, top: DIRT, fill: DIRT, margin: 3 });
+  L.patch(GRASS, { f: 0.10, thr: 0.60, s: 31 }); L.patch(DIRT, { f: 0.13, thr: 0.63, s: 32 }); L.patch(RUBBLE, { f: 0.2, thr: 0.76, s: 33 });
+  L.grove(5, 'dead', { gap: 13, off: 3, s0: 0.75, s1: 1.05 }); L.grove(3, 'oak', { gap: 14, off: 3.4, s0: 0.55, s1: 0.75, zone: out });
+}
+// 街區：風吹來的沙堆靠在牆邊、破掉的柏油路、行道樹和棕櫚、後巷和鐵道旁長草的土坡、地下道積水
+function buildLanesV2(w) {
+  base(w, SANDGROUND, GL); buildLanes(shifted(w)); lanesRing(w); const G = GL, L = new Land(w, G, 'mir', 2, flat('lanes', G)), out = (x, z) => x < 36 || x > 109 || z < 16 || z > 111;
+  L.patch(GROUND, { f: 0.09, thr: 0.36, s: 40, edge: 0.07, zone: (x, z) => (x > 57 && x < 71) || Math.abs(z - 63.5) < 6 || (z > 14 && z < 36) || (z > 91 && z < 113) });                                // 路面：中路、中央橫街、出生區前面，破破爛爛的
+  L.ruin(36, 34, 37, 59, G + 4, 4); L.ruin(90, 34, 91, 59, G + 4, 4); L.ruin(2, 20, 15, 33, G + 15, 6, 0.2); L.ruin(110, 36, 111, 63, G + 2, 3); L.ruin(38, 36, 55, 57, G + 3, 2, 0.2);
+  for (const [x, z, r, h, rz] of [[34, 40, 2.6, 3, 7], [34, 54, 2.4, 2, 5], [17, 37, 3.4, 3, 3], [20, 22, 4, 3, 5], [57, 45, 2.2, 2, 4], [108, 30, 2.6, 3, 5], [123, 30, 2.4, 2, 5], [44, 33, 5, 2, 2.2]]) L.pile(x, z, r, h, SANDGROUND, SANDGROUND, rz);
+  L.pile(93, 33, 5, 3, RUBBLE, RUBBLE, 2.6); L.pile(70, 60, 2.8, 2, RUBBLE, RUBBLE, 2.2);
+  for (const [x, z, r, d] of [[64, 27, 3.2, 2], [30, 58, 3.2, 1], [104, 24, 3.4, 2], [24, 47, 3, 1]]) L.crater(x, z, r, d, DIRT, DIRT);
+  L.relief({ up: 3, down: 1, f: 0.075, bias: 0, top: SANDGROUND, fill: SANDGROUND, pit: SANDGROUND, margin: 2.5, zone: out }); L.relief({ up: 1, f: 0.10, bias: -0.08, top: SANDGROUND, fill: SANDGROUND, margin: 3 });
+  L.patch(GRASS, { f: 0.11, thr: 0.58, s: 41, zone: out }); L.patch(DIRT, { f: 0.14, thr: 0.66, s: 42 });
+  L.pool(62, 54, 65, 73, (G - 5) * BS + 0.26, (x, z) => w.get(x, G - 1, z) || w.get(x, G - 6, z));                                                                                              // 地下道最低那一段積了一點水
+  L.grove(3, 'palm', { gap: 12, off: 2.6, s0: 0.72, s1: 0.95 }); L.grove(4, 'oak', { gap: 12, off: 3, s0: 0.6, s1: 0.8, zone: out });
+}
+// 碼頭：低的地方淹了海水、碎石和沙的料堆（爬得上去）、水泥地裂開露出土、縫裡長草
+function buildYardV2(w) {
+  base(w, GROUND, GY); buildYard(shifted(w)); yardRing(w); const G = GY, L = new Land(w, G, 'rot', 3, flat('yard', G));
+  L.pond(56, 27, 7, { rz: 4.4, bed: RUBBLE, shore: DIRT }); L.pond(112, 34, 6, { rz: 8, bed: SANDGROUND, shore: SANDGROUND }); L.pond(26, 52, 4.4, { rz: 6, bed: DIRT, shore: RUBBLE }); L.pond(82, 60, 4.6, { rz: 3.6, bed: DIRT, shore: DIRT });
+  for (const [x, z, r, h, f, rz] of [[114, 16, 6, 6, SANDGROUND, 5], [101, 24, 5, 5, RUBBLE, 4.4], [20, 72, 3.6, 3, RUBBLE, 4], [48, 20, 4, 3, SANDGROUND, 3], [8, 52, 4, 4, RUBBLE, 3], [52, 40, 3, 2, RUBBLE, 3]]) L.pile(x, z, r, h, f, f, rz);
+  for (const [x, z, r] of [[70, 28, 3], [36, 34, 3.2], [92, 46, 3.4]]) L.crater(x, z, r, 1, DIRT, RUBBLE);
+  L.relief({ up: 1, f: 0.10, bias: -0.05, top: DIRT, fill: DIRT, margin: 3 }); L.patch(DIRT, { f: 0.12, thr: 0.62, s: 50 }); L.patch(GRASS, { f: 0.16, thr: 0.68, s: 51 }); L.patch(RUBBLE, { f: 0.2, thr: 0.74, s: 52 });
+  L.ruin(3, 60, 14, 71, G + 5, 4, 0.2); L.grove(2, 'oak', { gap: 16, off: 3.2, s0: 0.55, s1: 0.7 }); L.grove(2, 'dead', { gap: 14, off: 3, s0: 0.6, s1: 0.85 });
+}
+// 礦場：高地長草和松樹、崖邊一層一層的岩石、谷底兩座湖（高地上的小溪變成瀑布掉下來）、滿地碎石；四周是高低不平的岩壁
+function buildQuarryV2(w) {
+  base(w, ROCK, QLO); buildQuarry(shifted(w)); quarryRing(w); const H = new Land(w, QHI, 'mir', 4, flat('quarry', QHI)), L = new Land(w, QLO, 'mir', 5, [...flat('quarry', QLO), ...flat('quarry', QLO + 3)]), low = (x, z) => Math.abs(z - 63.5) < 23 && x > 17 && x < 88;
+  // 崖邊：不再是一直線，往外凸一點、往下一階一階
+  for (let x = 17; x < 110; x++) for (let z = 40; z < 46; z++) { if (w.get(x, QLO, z) || !w.get(x, QHI - 1, 40) || w.get(x, QHI - 1, 40) !== ROCK) continue; if ((x > 19 && x < 34) || (x > 53 && x < 70) || (x > 78 && x < 90) || (x > 92 && x < 109)) continue; const k = H.n(x, z, 0.16, 6) * 5.4 - 1 - (z - 41) * 1.0; if (k <= 0 || z < 42) continue; for (const [a, b] of H.images(x, z)) w.box(a, QLO, b, a, Math.min(QHI - 1, QLO - 1 + Math.round(k * 1.6)), b, ROCK); }
+  // 谷底的湖：中央台地西邊；高地的水從崖上掉進湖裡
+  L.pond(40, 57, 7.4, { depth: 3, level: 0.30, rz: 5.6, bed: ROCK, shore: RUBBLE, wob: 0.35 });
+  H.brook([[24, 26], [30, 30], [36, 32], [38, 37], [38.5, 41.4]], 1.5, 1, 0.14, ROCK); H.brook([[23, 25], [25, 25]], 3.4, 1, 0.14, ROCK);
+  for (const s of [0, 1]) { const z = s ? 127 - 42 : 42; w.falls.push({ x: 39 * BS, z: (z + (s ? 1 : 0)) * BS, w: 1.7, y0: (QLO - 1) * BS + 0.3, y1: QHI * BS - 0.12, dx: 0, dz: s ? -1 : 1 }); }
+  L.brook([[39, 45], [39, 50], [40, 54]], 1.6, 1, 0.2, ROCK);
+  for (const [x, z, r, h, rz] of [[30, 48, 3.4, 3, 3], [58, 47, 3, 3, 2.6], [84, 47, 3.4, 3, 2.8], [24, 62, 3, 2, 2.6], [104, 45, 4, 4, 3], [80, 61, 2.6, 2, 2.4]]) L.pile(x, z, r, h, RUBBLE, ROCK, rz);
+  L.relief({ up: 2, down: 1, f: 0.10, top: ROCK, fill: ROCK, pit: RUBBLE, margin: 2.5, run: 2, zone: low }); L.patch(RUBBLE, { f: 0.13, thr: 0.52, s: 60 }); L.patch(DIRT, { f: 0.11, thr: 0.62, s: 61 });
+  H.relief({ up: 3, down: 1, f: 0.075, bias: 0.02, top: GRASS, fill: ROCK, pit: DIRT, margin: 2.5 }); H.patch(GRASS, { f: 0.08, thr: 0.40, s: 62 }); H.patch(DIRT, { f: 0.15, thr: 0.66, s: 63 });
+  H.rim(8, 14, 2); H.grove(8, 'pine', { gap: 7, off: 2.4, s0: 0.6, s1: 0.95 }); L.grove(2, 'dead', { gap: 12, off: 2.6, s0: 0.6, s1: 0.8, zone: low });
+}
 
 // 舊版（48×48）：地圖編輯器拿來當底圖用
 const PLAZA0 = {
@@ -453,9 +501,9 @@ function buildCastle(w) {
   const S = (...a) => w.boxSym(...a), G = GC;
   base(w, GRASS, G);
 
-  // ── 中央城堡（50..93）：水泥外牆 13 格高、二樓木地板、屋頂可以站，四周有城垛 ──
+  // ── 中央城堡（50..93）：石砌外牆 13 格高、二樓木地板、屋頂可以站，四周有城垛 ──
   const k0 = 50, k1 = 93;
-  S(k0, G, k0, k1, G + 13, k0 + 1, CONCRETE); S(k0, G, k0, k0 + 1, G + 13, k1, CONCRETE);
+  S(k0, G, k0, k1, G + 13, k0 + 1, STONE); S(k0, G, k0, k0 + 1, G + 13, k1, STONE);
   S(k0, G, 68, k0 + 1, G + 5, 75, AIR);                                      // 東西兩側的大門（4 公尺寬）
   S(58, G, k0, 61, G + 4, k0 + 1, AIR);                                      // 南北的小門（偏一邊）
   S(k0, G + 2, 57, k0 + 1, G + 3, 58, AIR); S(k0, G + 2, 85, k0 + 1, G + 3, 86, AIR);   // 一樓的小窗（蹲跳鑽得過）
@@ -463,7 +511,7 @@ function buildCastle(w) {
   w.box(k0 + 2, G + 6, k0 + 2, k1 - 2, G + 6, k1 - 2, WOOD);                // 二樓地板
   S(k0, G + 8, 60, k0 + 1, G + 10, 62, AIR); S(k0, G + 8, 81, k0 + 1, G + 10, 83, AIR);  // 二樓的窗
   S(70, G + 8, k0, 73, G + 10, k0 + 1, AIR);
-  w.box(k0 + 2, G + 13, k0 + 2, k1 - 2, G + 13, k1 - 2, CONCRETE);          // 屋頂
+  w.box(k0 + 2, G + 13, k0 + 2, k1 - 2, G + 13, k1 - 2, STONE);          // 屋頂
   // 一樓大廳：四根柱子、兩側隔出小房間
   S(63, G, 63, 64, G + 5, 64, CONCRETE); S(63, G, 79, 64, G + 5, 80, CONCRETE);
   S(52, G, 62, 62, G + 5, 62, PLASTER); S(56, G, 62, 58, G + 4, 62, AIR);
@@ -477,14 +525,14 @@ function buildCastle(w) {
   // 二樓的掩體
   S(66, G + 7, 70, 67, G + 9, 73, BRICK); S(56, G + 7, 76, 60, G + 8, 77, WOOD);
   // 屋頂：1 公尺高的女兒牆 + 一格一格的城垛；四個角落有小塔樓可以躲
-  S(k0, G + 14, k0, k1, G + 15, k0, CONCRETE); S(k0, G + 14, k0, k0, G + 15, k1, CONCRETE);
-  for (let x = k0; x <= k1; x += 4) S(x, G + 16, k0, x + 1, G + 16, k0, CONCRETE);
-  for (let z = k0 + 4; z <= k1 - 4; z += 4) S(k0, G + 16, z, k0, G + 16, z + 1, CONCRETE);
-  S(k0, G + 14, k0, k0 + 3, G + 18, k0 + 3, CONCRETE); S(k0, G + 14, k1 - 3, k0 + 3, G + 18, k1, CONCRETE);
-  S(69, G + 14, 69, 70, G + 15, 74, CONCRETE);                              // 屋頂中間的矮牆
+  S(k0, G + 14, k0, k1, G + 15, k0, STONE); S(k0, G + 14, k0, k0, G + 15, k1, STONE);
+  for (let x = k0; x <= k1; x += 4) S(x, G + 16, k0, x + 1, G + 16, k0, STONE);
+  for (let z = k0 + 4; z <= k1 - 4; z += 4) S(k0, G + 16, z, k0, G + 16, z + 1, STONE);
+  S(k0, G + 14, k0, k0 + 3, G + 18, k0 + 3, STONE); S(k0, G + 14, k1 - 3, k0 + 3, G + 18, k1, STONE);
+  S(69, G + 14, 69, 70, G + 15, 74, STONE);                              // 屋頂中間的矮牆
 
-  // ── 四座哨塔（13×13、岩石砌的）：三層樓，寬樓梯沿著牆來回爬，頂樓有城垛 ──
-  bigTower(S, G, 10, 10, 13, 3, ROCK, ['xmax']); bigTower(S, G, 10, 121, 13, 3, ROCK, ['xmax']);
+  // ── 四座哨塔（13×13、石頭砌的）：三層樓，寬樓梯沿著牆來回爬，頂樓有城垛 ──
+  bigTower(S, G, 10, 10, 13, 3, STONE, ['xmax']); bigTower(S, G, 10, 121, 13, 3, STONE, ['xmax']);
 
   // ── 兩側民房（兩層，灰泥牆、木頭樓板）──
   const h0 = 28, h1 = 41, hz0 = 62, hz1 = 81;
@@ -499,14 +547,14 @@ function buildCastle(w) {
 
   // ── 庭院裡的掩體：廢墟矮牆、市集棚子、木箱、沙包 ──
   S(28, G, 9, 44, G + 6, 10, BRICK); S(34, G, 9, 37, G + 4, 10, AIR);       // 南北邊的拱門牆
-  S(24, G, 30, 40, G + 2, 31, ROCK); S(30, G, 38, 31, G + 3, 48, BRICK); S(30, G + 2, 42, 31, G + 3, 43, AIR);
+  S(24, G, 30, 40, G + 2, 31, STONE); S(30, G, 38, 31, G + 3, 48, BRICK); S(30, G + 2, 42, 31, G + 3, 43, AIR);
   S(45, G, 30, 47, G + 2, 32, WOOD); S(48, G, 31, 49, G + 1, 32, WOOD);
   S(60, G, 24, 72, G + 3, 24, WOOD); S(60, G + 4, 24, 72, G + 4, 30, WOOD); // 市集棚子
   S(60, G, 30, 60, G + 3, 30, WOOD); S(72, G, 30, 72, G + 3, 30, WOOD); S(64, G, 26, 66, G + 1, 27, WOOD);
   S(80, G, 18, 81, G + 4, 32, BRICK); S(80, G + 2, 24, 81, G + 3, 26, AIR);
   S(44, G, 60, 45, G + 1, 66, SANDBAG); S(44, G, 77, 45, G + 1, 83, SANDBAG);
   S(22, G, 95, 24, G + 1, 97, WOOD); S(25, G, 96, 26, G + 3, 97, WOOD);
-  S(36, G, 104, 48, G + 2, 105, ROCK); S(52, G, 108, 53, G + 5, 120, BRICK);
+  S(36, G, 104, 48, G + 2, 105, STONE); S(52, G, 108, 53, G + 5, 120, BRICK);
   // ── 城外的小房子：南北兩邊各一排平房（屋頂可以踩木箱爬上去），西邊一棟兩層民房 ──
   const hut = (x0, z0, x1, z1, cx) => {
     S(x0, G, z0, x1, G + 5, z0, BRICK); S(x0, G, z1, x1, G + 5, z1, BRICK); S(x0, G, z0, x0, G + 5, z1, BRICK); S(x1, G, z0, x1, G + 5, z1, BRICK);
@@ -521,35 +569,85 @@ function buildCastle(w) {
 
   // 出生點前面的掩體牆（擋住一出門就被看到）
   S(11, G, 63, 12, G + 4, 69, BRICK); S(11, G, 74, 12, G + 4, 80, BRICK); S(15, G, 70, 16, G + 2, 73, WOOD);
+
+  // ── 自然：護城河（四個門前有木橋）、從山坡流下來的小溪、起伏的草地、樹林、四周的岩壁 ──
+  const L = new Land(w, G, 'rot', 7, flat('castle', G)), X = CASTLE.X, door = (x, z) => (z > 66 && z < 77) || (x > 56 && x < 63 && z < 72) || (x > 80 && x < 87 && z > 71);
+  for (let z = 45; z <= 98; z++) for (let x = 45; x <= 98; x++) {
+    const e = Math.max(Math.abs(x - 71.5), Math.abs(z - 71.5)), r = 24.5 + (L.n(x, z, 0.12, 9) - 0.5) * 1.6; if (e < 22.6 || e > r + 1.2 || w.get(x, G, z)) continue;
+    if (door(x, z)) { w.set(x, G - 1, z, WOOD); continue; } w.set(x, G - 1, z, AIR); w.set(x, G - 2, z, DIRT); const i = x + z * X, h = Math.abs(x - 71.5) > Math.abs(z - 71.5), s = h ? Math.sign(x - 71.5) : Math.sign(z - 71.5); w.wl[i] = (G - 1) * BS + 0.34; w.wf[i * 2] = h ? 0 : -s * 0.35; w.wf[i * 2 + 1] = h ? s * 0.35 : 0;
+  }
+  L.brook([[52, 4], [54, 14], [50, 22], [53, 30], [51, 40], [52, 47]], 1.5, 1, 0.16, SANDGROUND); L.pond(108, 52, 6.5, { rz: 5, bed: SANDGROUND, shore: DIRT });
+  for (const [x0, z0, x1, z1] of [[49, 16, 57, 20], [47, 33, 56, 37]]) S(x0, G - 1, z0, x1, G - 1, z1, WOOD);                                                                                 // 過小溪的木板橋
+  L.ruin(24, 30, 40, 31, G + 1, 2); L.ruin(28, 9, 44, 10, G + 3, 4); L.ruin(80, 18, 81, 32, G + 2, 3); L.ruin(30, 38, 31, 48, G + 2, 2); L.ruin(52, 108, 53, 120, G + 2, 4);
+  for (const [x, z, r, h, rz] of [[34, 22, 4, 4, 3], [92, 40, 4, 4, 3.4], [22, 52, 3.6, 3, 3], [64, 38, 3, 3, 2.4], [122, 30, 4, 4, 4]]) L.pile(x, z, r, h, ROCK, ROCK, rz);
+  L.patch(DIRT, { f: 0.10, thr: 0.66, s: 70, on: new Set([GRASS]) }); for (let k = 0; k < 40; k++) { const x = 8 + k, z = 71.5 + Math.sin(k * 0.17) * 1.6; for (let q = -2; q <= 2; q++) for (const [a, b] of L.images(x, Math.round(z + q))) if (!w.get(a, G, b) && w.get(a, G - 1, b) === GRASS && rnd(x, q, 71) < 0.86) w.set(a, G - 1, b, DIRT); }   // 走出來的土路
+  L.relief({ up: 4, f: 0.052, bias: 0.05, top: GRASS, fill: DIRT, margin: 2.5 }); L.rim(8, 16, 2);
+  L.grove(9, 'oak', { gap: 11, off: 3.4, s0: 0.7, s1: 1.0, tint: (x, z) => [[0.30, 0.125, 0.022], [0.34, 0.20, 0.030], [0.22, 0.075, 0.020], [0.20, 0.17, 0.035]][Math.floor(rnd(x, z, 72) * 4)] }); L.grove(6, 'pine', { gap: 9, off: 3, s0: 0.6, s1: 0.9, zone: (x, z) => Math.min(x, 143 - x, z, 143 - z) < 26 });
 }
 
-// ═════════ 6. 雙塔河谷：中間一條乾河道，只有兩座橋能過；每邊兩座側塔、後方一座主塔（繞中心旋轉 180° 對稱）═════════
-// 河道 2 公尺深跳不上來，只有兩座橋、或河道兩端的石階能過河；河中央一塊大岩石擋住兩邊主塔互看。
+// ═════════ 6. 雙塔河谷：中間一條彎彎的河，只有兩座橋能過；每邊兩座側塔、後方一座主塔（繞中心旋轉 180° 對稱）═════════
+// 河比兩岸低 2 公尺、跳不上來，只有兩座橋、或河道兩端的碎石坡能過河。河中央一座石拱擋住兩邊主塔互看，底下是空的，水和人都過得去。
+// 河從西邊的瀑布流下來，往東邊流走；兩岸各有一口泉水，沿著小溪流進河裡。水深 0.7 公尺，走在裡面會慢一點、有水聲。
 const GR = 6, VALLEY = { X: 128, Y: 32, Z: 128 };
+const riverZ = (x) => { const t = x - 63.5; return 63.5 + 3.6 * Math.sin(t * 0.0495) + 1.3 * Math.sin(t * 0.16); };   // 河的中心線；對中心點是奇函數，所以轉 180° 剛好疊在一起
+const riverW = (x) => 6.3 + 0.9 * Math.cos((x - 63.5) * 0.13) + 1.6 * Math.exp(-(((x - 63.5) / 9) ** 2));                // 半寬（格）；石拱旁邊寬一點，水才繞得過去
 function buildValley(w) {
-  const S = (...a) => w.boxSym(...a), G = GR, X = VALLEY.X;
+  const S = (...a) => w.boxSym(...a), G = GR, X = VALLEY.X, RL = (G - 4) * BS + 0.7;                                     // RL = 河的水面高度
   base(w, GRASS, G);
-  // 河道（z 58..69）：沙地河床，兩岸各有一處石階可以爬上來
-  w.box(2, G - 5, 58, X - 3, G - 5, 69, SANDGROUND);
-  w.box(2, G - 4, 58, X - 3, G - 1, 69, AIR);
-  for (let j = 0; j < 4; j++) S(3, G - 4, 61 - j, 7, G - 4 + j, 61 - j, ROCK);
-  w.box(56, G - 5, 58, 71, G + 8, 69, ROCK);                                 // 河中央的大岩石
-  w.box(60, G + 9, 61, 67, G + 10, 66, ROCK);
+  const land = new Land(w, G, 'rot', 6, [[63, 5, 6], [29, 53, 5], [98, 53, 5]]);
+  // 河道：沙和石頭的河床、兩岸是土夾著岩石
+  for (let x = 2; x < X - 2; x++) for (let z = 40; z < 88; z++) {
+    const e = Math.abs(z - riverZ(x)) - riverW(x), r = land.n(x, z, 0.13, 40);
+    if (e < 2.5 && r > 0.46) w.box(x, 1, z, x, G - 2, z, ROCK);
+    if (e >= 0) continue;
+    w.box(x, G - 4, z, x, G - 1, z, AIR); w.set(x, G - 5, z, r > 0.56 ? ROCK : SANDGROUND);
+    if (e < -1 && rnd(Math.min(x, X - 1 - x), x * 2 < X ? z : 127 - z, 41) < 0.045) w.set(x, G - 4, z, ROCK);            // 露出水面一點點的石頭
+  }
+  // 兩端的碎石坡：從河床一階一階走上岸（四個角落都有）
+  for (let k = 0; k < 9; k++) for (const s of [-1, 1]) for (let x = 3; x < 12; x++) {
+    const h = Math.min(4, Math.floor((k + 1 - Math.max(0, x - 8) * 1.4) / 2)); if (h < 1) continue; const z = Math.round(riverZ(x) + s * (riverW(x) - 8 + k)); S(x, G - 4, z, x, G - 5 + h, z, ROCK);
+  }
+  // 河中央的石拱：兩層樓高的大石頭，水從底下穿過去
+  for (let x = 50; x <= 77; x++) for (let z = 52; z <= 75; z++) {
+    const q = Math.hypot((x - 63.5) / 10.5, (z - 63.5) / 8.2) + (land.n(x, z, 0.19, 42) - 0.5) * 0.42; if (q >= 1) continue;
+    const top = Math.round(G - 4 + 15.5 * Math.sqrt(1 - q * q * q)); w.box(x, G - 4, z, x, top, z, ROCK);
+  }
+  for (let x = 48; x <= 79; x++) for (let z = 58; z <= 69; z++) { const a = Math.abs(z - 63.5) / (3.6 + 1.4 * land.n(x, z, 0.2, 43)); if (a < 1) w.box(x, G - 4, z, x, Math.round(G - 4 + 5.4 * Math.sqrt(1 - a * a * a)), z, AIR); }
+  // 碎石淺灘：從河床一階一階走回岸上（掉進河裡才爬得出來），兩岸各兩段，對面也有
+  for (const [x0, s] of [[17, -1], [20, 1], [39, -1], [38, 1]]) for (let x = x0 - 5; x <= x0 + 5; x++) {
+    const side = Math.max(0, Math.abs(x - x0) - 2.4 - land.n(x, x0, 0.3, 44)) * 1.6;
+    for (let d = -1; d < 9; d++) { const h = 4 - Math.floor(Math.max(0, d + side) / 2), z = Math.round(riverZ(x) + s * (riverW(x) - d)); if (h < 1) continue;
+      S(x, G - 4, z, x, G - 5 + h, z, land.n(x, z, 0.3, 45) > 0.62 ? ROCK : SANDGROUND); }
+  }
   // 兩座木橋（1 公尺高的欄杆；可以被打斷）
-  S(26, G - 1, 57, 33, G - 1, 70, WOOD);
-  S(25, G, 58, 25, G, 69, WOOD); S(34, G, 58, 34, G, 69, WOOD);
-  S(26, G - 4, 63, 26, G - 2, 64, WOOD); S(33, G - 4, 63, 33, G - 2, 64, WOOD);   // 橋墩
+  { const c = Math.round(riverZ(29.5)), a = c - 8, b = c + 8;
+    S(26, G - 1, a, 33, G - 1, b, WOOD); S(25, G, a + 1, 25, G, b - 1, WOOD); S(34, G, a + 1, 34, G, b - 1, WOOD);
+    for (const z of [c - 3, c + 3]) { S(26, G - 4, z, 26, G - 2, z, WOOD); S(33, G - 4, z, 33, G - 2, z, WOOD); }        // 橋墩
+    for (const z of [a + 1, c, b - 1]) { S(25, G + 1, z, 25, G + 1, z, WOOD); S(34, G + 1, z, 34, G + 1, z, WOOD); } }
+  // 河裡兩塊平的大石頭（補給品在上面）
+  for (const [x0, z0] of [[45, Math.round(riverZ(45))]]) { S(x0 - 2, G - 4, z0 - 1, x0 + 2, G - 3, z0 + 1, ROCK); S(x0 - 1, G - 4, z0 - 2, x0 + 1, G - 3, z0 + 2, ROCK); }
   // 側塔（兩層，頂上可以站）與主塔（三層，在出生點前面）
   bigTower(S, G, 23, 34, 13, 2, BRICK, ['zmax', 'zmin']);
   bigTower(S, G, 92, 34, 13, 2, BRICK, ['zmax', 'zmin']);
-  bigTower(S, G, 56, 10, 16, 3, CONCRETE, ['zmin', 'zmax']);
+  bigTower(S, G, 56, 10, 16, 3, STONE, ['zmin', 'zmax']);
   // 兩條路中間的矮牆、路上的掩體
-  S(44, G, 34, 45, G + 3, 54, BRICK); S(44, G, 43, 45, G + 2, 46, AIR);
-  S(82, G, 34, 83, G + 3, 54, BRICK); S(82, G, 41, 83, G + 2, 44, AIR);
-  S(20, G, 50, 24, G + 1, 52, SANDBAG); S(35, G, 52, 38, G + 1, 53, SANDBAG);
-  S(38, G, 46, 40, G + 2, 48, WOOD); S(88, G, 48, 90, G + 2, 50, WOOD); S(103, G, 51, 107, G + 1, 52, SANDBAG);
-  S(10, G, 44, 14, G + 3, 48, ROCK); S(112, G, 40, 117, G + 2, 44, ROCK); S(50, G, 28, 52, G + 1, 30, WOOD);
-  S(8, G, 20, 12, G + 4, 22, ROCK); S(114, G, 22, 118, G + 2, 26, ROCK);
+  S(44, G, 32, 45, G + 3, 51, STONE); S(44, G, 41, 45, G + 2, 44, AIR);
+  S(84, G, 32, 85, G + 3, 53, STONE); S(84, G, 41, 85, G + 2, 44, AIR);
+  S(18, G, 49, 22, G + 1, 50, SANDBAG); S(36, G, 50, 39, G + 1, 51, SANDBAG); S(104, G, 52, 108, G + 1, 53, SANDBAG);
+  S(38, G, 40, 40, G + 2, 42, WOOD); S(88, G, 49, 90, G + 2, 51, WOOD); S(50, G, 28, 52, G + 1, 30, WOOD);
+  land.ruin(44, 32, 45, 51, G + 2, 2); land.ruin(84, 32, 85, 53, G + 2, 2);
+  land.pile(12, 45, 4, 5, ROCK, ROCK, 3); land.pile(115, 41, 4.5, 5, ROCK, ROCK, 3.4); land.pile(10, 20, 4.2, 6, ROCK, ROCK, 3); land.pile(117, 23, 4, 5, ROCK); land.pile(47, 15, 3, 4, ROCK, ROCK, 2.4);
+  // 水：河（往東流，石頭旁邊會繞過去）、兩口泉水和小溪
+  land.pool(2, 40, X - 3, 87, RL, (x, z) => Math.abs(z - riverZ(x)) < riverW(x) + 0.5, (x) => { const d = riverZ(x + 0.5) - riverZ(x - 0.5), l = Math.hypot(1, d); return [1 / l, d / l]; });
+  land.brook([[87, 15], [80, 20], [77, 30], [79, 39], [75, 47], [76, 60]], 1.7, 1, 0.16, SANDGROUND);
+  for (const [cx, cz, r] of [[88, 14, 5.4]]) land.brook([[cx - 1, cz], [cx + 1, cz]], r, 1, 0.16, SANDGROUND);
+  // 起伏、外圍的岩壁、樹
+  land.relief({ up: 3, down: 0, f: 0.05, bias: 0.04, top: GRASS, fill: DIRT, margin: 2.5 });
+  land.rim(10, 22, 4);
+  const lane = (x, z) => Math.abs(z - 63.5) > 14 && !(x > 24 && x < 36 && z > 46 && z < 81) && !(x > 91 && x < 103 && z > 46 && z < 81);
+  land.grove(7, 'oak', { gap: 12, off: 4, s0: 0.72, s1: 0.95, zone: lane });
+  land.grove(8, 'pine', { gap: 9, off: 3.5, s0: 0.62, s1: 0.95, zone: (x, z) => lane(x, z) && Math.min(x, 127 - x, z, 127 - z) < 22 });
+  w.falls.push({ x: 4 * BS, z: (riverZ(3) + 0.5) * BS, w: 5.4, y0: RL, y1: (G + 13) * BS, dx: 1, dz: 0 });              // 西邊的瀑布
 }
 
 // ═════════ 7. 沙城兩路：沙漠小鎮。南邊、北邊各一個出生區，中間一圈房子圍著露天中庭 ═════════
@@ -582,7 +680,7 @@ function buildDust(w) {
   rampZ(C, 44, 47, 49, -1, 2, G, 6, SAND);                                   // 樓梯：從中庭往北爬上迴廊
   // 中間的噴泉：0.5 公尺高的池子（跳得上去）、正中間一座石像擋住南北兩門之間的視線
   P(57, G, 53, 70, G + 1, 65, CONCRETE); P(58, G + 1, 54, 69, G + 1, 64, AIR);
-  P(62, G + 1, 57, 65, G + 6, 61, ROCK); P(61, G + 7, 56, 66, G + 7, 62, ROCK);
+  P(62, G + 1, 57, 65, G + 6, 61, STONE); P(61, G + 7, 56, 66, G + 7, 62, STONE);
   // 市集攤子（木頭柱子、布篷、櫃台）、木箱、沙包
   C(52, G, 40, 52, G + 4, 40, WOOD); C(57, G, 40, 57, G + 4, 40, WOOD); C(52, G, 44, 52, G + 4, 44, WOOD); C(57, G, 44, 57, G + 4, 44, WOOD);
   C(51, G + 5, 39, 58, G + 5, 45, PLASTER); C(53, G, 42, 56, G + 1, 43, WOOD);
@@ -626,8 +724,16 @@ function buildDust(w) {
   P(90, G, 93, 91, G + 6, 105, SAND); P(90, G, 114, 91, G + 6, 125, SAND);
   P(60, G, 104, 67, G + 1, 111, CONCRETE); P(62, G + 2, 106, 65, G + 4, 109, ROCK);   // 廣場中間的噴泉台
   P(46, G, 98, 48, G + 2, 100, WOOD); P(79, G, 114, 81, G + 2, 116, WOOD);
-}
 
+  // ── 自然：沙丘、靠在牆邊的沙、噴泉和綠洲的水、棕櫚樹、風化的牆頭 ──
+  const L = new Land(w, G, 'none', 8, flat('dust', G));
+  L.pool(58, 54, 69, 64, (G + 1) * BS + 0.36, null, (x, z) => { const a = x - 63.5, b = z - 59, l = Math.hypot(a, b) || 1; return [(-b / l) * 0.35, (a / l) * 0.35]; });            // 中庭噴泉的水
+  L.pond(27, 27, 5.4, { rz: 4.4, bed: SANDGROUND, shore: GRASS, wob: 0.35 }); L.pond(28, 101, 4, { rz: 4.6, bed: SANDGROUND, shore: GRASS, wob: 0.35 });                              // A 長街兩頭各一個小綠洲
+  for (const [x, z, r, h, rz] of [[34, 42, 2.4, 3, 8], [3.5, 66, 2.6, 3, 6], [33, 74, 3, 3, 5], [44, 22, 6, 3, 3], [84, 22, 7, 3, 3], [54, 96, 6, 2, 2.6], [76, 96, 6, 2, 2.6], [118, 92, 5, 4, 4], [12, 12, 6, 4, 5], [115, 12, 7, 4, 5], [10, 121, 5, 3, 3], [47, 78, 2, 1, 3]]) L.pile(x, z, r, h, SANDGROUND, SANDGROUND, rz);
+  L.ruin(50, 14, 77, 15, G + 1, 2); L.ruin(2, 58, 35, 59, G + 6, 3); L.ruin(22, 80, 33, 81, G + 1, 2); L.ruin(36, 93, 37, 125, G + 3, 4); L.ruin(90, 93, 91, 125, G + 3, 4); L.ruin(36, 26, 91, 35, G + 11, 5, 0.2); L.ruin(36, 83, 91, 92, G + 11, 5, 0.2);
+  L.relief({ up: 3, f: 0.06, bias: 0.03, top: SANDGROUND, fill: SANDGROUND, margin: 2.6, run: 2.4 }); L.patch(DIRT, { f: 0.09, thr: 0.70, s: 80 });
+  const by = (a, b, r) => (x, z) => Math.hypot(x - a, z - b) < r; L.grove(3, 'palm', { gap: 4, off: 1.6, s0: 0.62, s1: 0.85, zone: by(27, 27, 11) }); L.grove(3, 'palm', { gap: 4, off: 1.6, s0: 0.62, s1: 0.85, zone: by(28, 101, 10) }); L.grove(6, 'palm', { gap: 14, off: 2.4, s0: 0.65, s1: 0.95 }); L.grove(3, 'dead', { gap: 18, off: 2.6, s0: 0.5, s1: 0.7 });
+}
 
 // ═════════ 8. 施工大樓（混戰專用，4 個人）：還沒蓋完的大樓，三層樓加屋頂 ═════════
 // 四個角落完全一樣（每樣東西都繞中心轉 90° 放四份），誰出生在哪都公平。
@@ -704,41 +810,47 @@ function buildSite(w) {
   R(14, SL[3], 40, 18, SL[3] + 2, 43, METAL);
   R(38, SL[3], 6 + 2, 42, SL[3] + 3, 11, SHEET);
   R(56, SL[3], 44, 59, SL[3] + 1, 46, METAL);
+
+  // ── 地面還沒鋪完：天井是挖開的泥地（積水、土堆），採光井底下積雨水，水泥地破的地方露出土和碎石 ──
+  const L = new Land(w, G, 'rot4', 9, flat('site', G)), yard = (x, z) => x > 51 && x < 76 && z > 51 && z < 76;
+  L.patch(DIRT, { f: 0.3, thr: -1, zone: yard }); for (const [a, b] of [[34, 34]]) for (let z = 0; z < 6; z++) for (let x = 0; x < 6; x++) for (const [p, q] of L.images(a + x, b + z)) if (!w.get(p, G, q)) { w.set(p, G - 1, q, AIR); w.set(p, G - 2, q, CONCRETE); w.wl[p + q * N] = (G - 1) * BS + 0.3; }
+  L.pond(56, 57, 2.6, { bed: DIRT, wob: 0.3 }); L.pile(57, 71, 3, 3, DIRT, DIRT, 2.6); L.pile(22, 50, 3.6, 3, SANDGROUND, SANDGROUND, 3); L.pile(47, 26, 2.8, 2, RUBBLE, RUBBLE, 2.4); L.pile(12, 34, 2.6, 2, RUBBLE, RUBBLE, 2.2);
+  L.relief({ up: 1, f: 0.16, bias: 0, top: DIRT, fill: DIRT, margin: 2, run: 1.6, zone: (x, z) => yard(x, z) }); L.patch(DIRT, { f: 0.13, thr: 0.58, s: 90 }); L.patch(RUBBLE, { f: 0.17, thr: 0.70, s: 91 }); L.patch(GRASS, { f: 0.2, thr: 0.45, s: 92, zone: (x, z) => Math.min(x, 127 - x, z, 127 - z) < 6 });
 }
 
 export const MAPS = {
   plaza: {
     name: '廢墟廣場', desc: '開闊場地，中央兩層塔與角落高台；外圍兩座三層鐘樓廢墟、破房子和燒掉的公車',
     build: buildPlazaV2, size: SMALL, ed: PLAZA0,
-    env: 'dusk', ground: GP * BS,
+    env: 'dusk', ground: GP * BS, life: true,
     spawns: PLAZA0.spawns.map(sh),
     pickups: PLAZA0.pickups.map(sh),
   },
   lanes: {
     name: '三線街區', desc: '長巷、中路、隧道三條路線，中路底下有地下道；外圍有三層公寓的後巷、停車場和鐵道貨車廂',
     build: buildLanesV2, size: SMALL, ed: LANES0,
-    env: 'sunset', ground: GL * BS,
+    env: 'sunset', ground: GL * BS, life: true,
     spawns: LANES0.spawns.map(sh),
     pickups: LANES0.pickups.map(sh),
   },
   yard: {
     name: '貨櫃碼頭', desc: '立體、考驗跳箱子的身法；外圍有起重機塔（吊臂走得出去）、倉庫和成排的貨櫃',
     build: buildYardV2, size: SMALL, ed: YARD0,
-    env: 'blue', ground: GY * BS,
+    env: 'blue', ground: GY * BS, life: true,
     spawns: YARD0.spawns.map(sh),
     pickups: YARD0.pickups.map(sh),
   },
   quarry: {
     name: '礦場', desc: '高地、谷底、坡道、木橋與穿山隧道，高低差最大；高地上有木造礦井架，谷底有礦工小屋和礦車軌道',
     build: buildQuarryV2, size: SMALL, ed: QUARRY0,
-    env: 'morning', ground: QLO * BS,
+    env: 'morning', ground: QLO * BS, life: true,
     spawns: QUARRY0.spawns.map(sh),
     pickups: QUARRY0.pickups.map(sh),
   },
   castle: {
     name: '城堡要塞', desc: '大地圖（72×72 公尺）：中央兩層城堡可以上屋頂，四角有三層高的哨塔，城外有一圈小房子',
     build: buildCastle, size: CASTLE,
-    env: 'golden', ground: GC * BS,
+    env: 'golden', ground: GC * BS, life: true,
     spawns: [
       { x: m(6), y: GC * BS, z: m(71), yaw: -Math.PI / 2 },
       { x: m(137), y: GC * BS, z: m(72), yaw: Math.PI / 2 },
@@ -753,9 +865,9 @@ export const MAPS = {
     ],
   },
   valley: {
-    name: '雙塔河谷', desc: '中間一條乾河道只有兩座橋能過；每邊兩座側塔、後方一座三層主塔',
+    name: '雙塔河谷', desc: '瀑布流下來的河把兩邊隔開，只有兩座橋能過；每邊兩座側塔、後方一座三層主塔，有小溪、樹林，天氣一路從清晨霧、雷雨變到下雪',
     build: buildValley, size: VALLEY,
-    env: 'noon', ground: GR * BS,
+    env: 'noon', ground: GR * BS, bg: 'mountain', life: true, wx: true,
     spawns: [
       { x: m(63), y: GR * BS, z: m(4), yaw: Math.PI },
       { x: m(64), y: GR * BS, z: m(123), yaw: 0 },
@@ -765,14 +877,14 @@ export const MAPS = {
       { type: 'hp', amount: 25, x: m(98), y: (GR + 12) * BS, z: m(87) },
       { type: 'hp', amount: 25, x: m(98), y: (GR + 12) * BS, z: m(40) },
       { type: 'hp', amount: 25, x: m(29), y: (GR + 12) * BS, z: m(87) },
-      { type: 'armor', amount: 50, x: m(45), y: (GR - 4) * BS, z: m(63), respawn: 30 },   // 河床上（要下河才拿得到）
-      { type: 'armor', amount: 50, x: m(82), y: (GR - 4) * BS, z: m(64), respawn: 30 },
+      { type: 'armor', amount: 50, x: m(45), y: (GR - 2) * BS, z: m(Math.round(riverZ(45))), respawn: 30 },   // 河裡的大石頭上（要下河才拿得到）
+      { type: 'armor', amount: 50, x: m(82), y: (GR - 2) * BS, z: m(127 - Math.round(riverZ(45))), respawn: 30 },
     ],
   },
   dust: {
     name: '沙城兩路', desc: '西邊又長又直的 A 長街、東邊有屋頂會轉彎的 B 地道，中間是露天中庭（有噴泉和二樓迴廊），四個門通到各處',
     build: buildDust, size: DESERT,
-    env: 'desert', ground: GD * BS,
+    env: 'desert', ground: GD * BS, life: true,
     spawns: [
       { x: m(63), y: GD * BS, z: m(6), yaw: Math.PI },
       { x: m(64), y: GD * BS, z: m(121), yaw: 0 },

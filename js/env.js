@@ -97,7 +97,7 @@ export const ENV_IDS = Object.keys(ENVS);
 
 const SKY_VERT = 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
 const SKY_FRAG = /* glsl */`
-uniform vec3 uZen, uMid, uHor, uGnd, uSunCol, uSunDir, uCloudCol, uFog; uniform vec3 fogSunCol; uniform float uCloud, uTime, uDisc, uStars, uPhoto; uniform sampler2D tSkyP; uniform vec4 uSkyA; uniform vec3 uSkyT;   // uSkyA = 水平轉多少、亮度、飽和度、太陽本體
+uniform vec3 uZen, uMid, uHor, uGnd, uSunCol, uSunDir, uCloudCol, uFog; uniform vec3 fogSunCol; uniform float uCloud, uTime, uDisc, uStars, uPhoto; uniform sampler2D tSkyP; uniform vec4 uSkyA; uniform vec3 uSkyT; uniform sampler2D tSkyQ; uniform vec4 uSkyB; uniform vec3 uSkyV; uniform float uSkyK, uFlash;   // 第二組 = 換天氣時要變成的那張照片，uSkyK = 換到幾成；uSkyA = 水平轉多少、亮度、飽和度、太陽本體
 varying vec3 vDir;
 ${FOG_GLSL}
 float h21(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -110,8 +110,10 @@ void main() {
     vec2 q = vec2(fract(atan(d.z, d.x) * .159155 + .5 + uSkyA.x), clamp(asin(clamp(d.y, -1., 1.)) * .63662, .002, .998));
     vec3 e = pow(textureLod(tSkyP, q, 0.).rgb, vec3(2.2)); vec3 col = e / max(1. - e, vec3(.008));
     float l = dot(col, vec3(.2126, .7152, .0722)); col = max(mix(vec3(l), col, uSkyA.z), 0.) * uSkyT * uSkyA.y * pow(max(l, .06), -.20);
+    if (uSkyK > 0.) { q.x = fract(q.x - uSkyA.x + uSkyB.x); e = pow(textureLod(tSkyQ, q, 0.).rgb, vec3(2.2)); vec3 c2 = e / max(1. - e, vec3(.008)); l = dot(c2, vec3(.2126, .7152, .0722)); c2 = max(mix(vec3(l), c2, uSkyB.z), 0.) * uSkyV * uSkyB.y * pow(max(l, .06), -.20); col = mix(col, c2, uSkyK); }
+    col *= 1. + uFlash * 2.2;
     vec3 air = airCol(uFog, d, uSunDir, fogSunCol);
-    if (uDisc > .5) col += uSunCol * (smoothstep(.99955, .99975, c) * 60. + pow(sd, 900.) * 1.5) * uSkyA.w; else col = min(col, vec3(6.));
+    if (uDisc > .5) col += uSunCol * (smoothstep(.99955, .99975, c) * 60. + pow(sd, 900.) * 1.5) * mix(uSkyA.w, uSkyB.w, uSkyK); else col = min(col, vec3(6.));
     col = mix(col, air, smoothstep(.13, -.01, d.y) * .75);
     col = mix(col, uDisc > .5 ? mix(uGnd, air, .6) : uGnd, smoothstep(0., -.05, d.y));
     gl_FragColor = vec4(col, 1.);
@@ -149,8 +151,10 @@ void main() {
 }`;
 
 // 給別的著色器用：某個方向看到的天空是什麼顏色（玻璃反射）。要的參數就是 Environment.u 裡的那幾個
-export const SKY_GLSL = `uniform sampler2D tSkyP; uniform vec4 uSkyA; uniform vec3 uSkyT, uHor, uZen; uniform float uPhoto;
-vec3 skyAt(vec3 d) { if (uPhoto < .5) return mix(uHor, uZen, smoothstep(0., .6, max(d.y, 0.))); vec3 e = pow(textureLod(tSkyP, vec2(fract(atan(d.z, d.x) * .159155 + .5 + uSkyA.x), clamp(asin(clamp(abs(d.y), 0., 1.)) * .63662, .002, .998)), 0.).rgb, vec3(2.2)); return min(e / max(1. - e, vec3(.008)), vec3(8.)) * uSkyT * uSkyA.y; }`;
+export const SKY_GLSL = `uniform sampler2D tSkyP, tSkyQ; uniform vec4 uSkyA, uSkyB; uniform vec3 uSkyT, uSkyV, uHor, uZen; uniform float uPhoto, uSkyK;
+vec3 skyAt(vec3 d) { if (uPhoto < .5) return mix(uHor, uZen, smoothstep(0., .6, max(d.y, 0.))); vec2 q = vec2(fract(atan(d.z, d.x) * .159155 + .5 + uSkyA.x), clamp(asin(clamp(abs(d.y), 0., 1.)) * .63662, .002, .998)); vec3 e = pow(textureLod(tSkyP, q, 0.).rgb, vec3(2.2)); vec3 c = min(e / max(1. - e, vec3(.008)), vec3(8.)) * uSkyT * uSkyA.y;
+  if (uSkyK > 0.) { q.x = fract(q.x - uSkyA.x + uSkyB.x); e = pow(textureLod(tSkyQ, q, 0.).rgb, vec3(2.2)); c = mix(c, min(e / max(1. - e, vec3(.008)), vec3(8.)) * uSkyV * uSkyB.y, uSkyK); } return c; }`;
+export const SKY_KEYS = ['tSkyP', 'tSkyQ', 'uSkyA', 'uSkyB', 'uSkyT', 'uSkyV', 'uSkyK', 'uPhoto'];   // 用到 skyAt 的材質要接上的共用參數
 
 const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
 
@@ -171,6 +175,7 @@ export class Environment {
     this.u = {
       uZen: v3(), uMid: v3(), uHor: v3(), uGnd: v3(), uFog: v3(), uSunCol: v3(), uCloudCol: v3(), uSunDir: { value: this.discDir }, fogSunCol: { value: ATM.sun },
       uCloud: { value: 0.4 }, uTime: { value: 0 }, uDisc: { value: 1 }, uStars: { value: 0 }, uPhoto: { value: 0 }, tSkyP: { value: null }, uSkyA: { value: new THREE.Vector4() }, uSkyT: { value: new THREE.Vector3(1, 1, 1) },
+      tSkyQ: { value: null }, uSkyB: { value: new THREE.Vector4() }, uSkyV: { value: new THREE.Vector3(1, 1, 1) }, uSkyK: { value: 0 }, uFlash: { value: 0 },
     };
     this.lit = { uSunDir: v3(), uSunCol: v3(), uSky: v3(), uGndC: v3() };   // 太陽方向與亮度、天空光、地面反彈光：不走 Three.js 打光的著色器（遠景、樹、草）共用
     this.photos = new Map(); this.usePhoto = false; this.onSky = null; this.ready = Promise.resolve();
@@ -210,47 +215,60 @@ export class Environment {
     const d = ENVS[id] || ENVS.golden; this.skirt.position.y = groundY - 0.02;
     ATM.hgt[0] = groundY; ATM.hgt[1] = d.fogH[0]; ATM.hgt[2] = d.fogH[1];
     if (this.id === id) return d;
-    this.id = id; this.def = d;
+    this.id = id; this.def = d; this.u.uSkyK.value = this.u.uFlash.value = 0; this._base(d); this._skyPhoto(); return d;
+  }
+  // 太陽、天空、霧的參數（gate = 雲飄過太陽時陽光剩幾成）
+  _base(d, gate = 1) {
     const az = (d.sun[0] * Math.PI) / 180, el = (d.sun[1] * Math.PI) / 180;
     this.sunDir.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
     const de = ((d.disc ?? d.sun[1]) * Math.PI) / 180;
     this.discDir.set(Math.cos(de) * Math.sin(az), Math.sin(de), Math.cos(de) * Math.cos(az));
     ATM.dir.set(this.discDir.toArray()); ATM.sun.set(d.fogSun);
-    this.sun.color.setRGB(d.sunCol[0], d.sunCol[1], d.sunCol[2]); this.sun.intensity = d.sunI;
+    this.sun.color.setRGB(d.sunCol[0], d.sunCol[1], d.sunCol[2]); this.sun.intensity = d.sunI * gate;
     this.sun.target.position.copy(this.center); this.sun.position.copy(this.center).addScaledVector(this.sunDir, 110);
     this.hemi.color.setRGB(d.hemiSky[0], d.hemiSky[1], d.hemiSky[2]); this.hemi.groundColor.setRGB(d.hemiGnd[0], d.hemiGnd[1], d.hemiGnd[2]); this.hemi.intensity = d.hemiI;
     this.scene.fog.color.setRGB(d.fog[0], d.fog[1], d.fog[2]); this.scene.fog.density = d.fogD;
     const u = this.u;
-    u.uZen.value = V(d.zen); u.uMid.value = V(d.mid); u.uHor.value = V(d.hor); u.uGnd.value = V(d.gnd); u.uFog.value = V(d.fog);
-    u.uSunCol.value = V(d.sunCol).multiplyScalar(Math.min(1, d.sunI / 3.5)); u.uCloudCol.value = V(d.cloudCol);
+    u.uZen.value.fromArray(d.zen); u.uMid.value.fromArray(d.mid); u.uHor.value.fromArray(d.hor); u.uGnd.value.fromArray(d.gnd); u.uFog.value.fromArray(d.fog);
+    u.uSunCol.value.fromArray(d.sunCol).multiplyScalar(Math.min(1, d.sunI / 3.5) * gate); u.uCloudCol.value.fromArray(d.cloudCol);
     u.uCloud.value = d.cloud; u.uStars.value = d.stars;
     this.skirtMat.color.setRGB(d.gnd[0] * 1.3, d.gnd[1] * 1.3, d.gnd[2] * 1.3);
-    this._skyPhoto();
-    return d;
+  }
+
+  // 換天氣換到一半：d = 已經混好的參數，a、b = 兩頭各是哪一種（天空照片互相融接），k = 換到幾成，fl = 閃電多亮，bake = 要不要重烤反射用的天空
+  blend(a, b, k, d, groundY, gate, fl, bake) {
+    this.id = '*'; this.def = d; this.skirt.position.y = groundY - 0.02; ATM.hgt[0] = groundY; ATM.hgt[1] = d.fogH[0]; ATM.hgt[2] = d.fogH[1]; this._base(d, gate);
+    const u = this.u, A = this._photo(a.photo), B = this._photo(b.photo), on = !!(this.usePhoto && A && (B || k <= 0)), put = (D, t, v) => { const S = D.sky; t.set(S.u - (Math.atan2(this.discDir.z, this.discDir.x) / (Math.PI * 2) + 0.5) + 2, S.g, S.sat, S.disc * gate); v.fromArray(S.tint); };
+    u.uFlash.value = fl; if (on) { u.tSkyP.value = A; put(a, u.uSkyA.value, u.uSkyT.value); u.tSkyQ.value = B || A; put(b, u.uSkyB.value, u.uSkyV.value); } u.uSkyK.value = on ? k : 0;
+    this._light(on, d, gate, 1 + fl * 1.6); if (bake) { u.uFlash.value = 0; this._bakeEnv(); u.uFlash.value = fl; }
+  }
+  wxOff() { this.id = null; this.u.uSkyK.value = this.u.uFlash.value = 0; }
+  // 拿一張天空照片；還沒載就開始載（先回傳 null，載好後由 onSky 通知）
+  _photo(id) {
+    if (!this.usePhoto) return null; const t = this.photos.get(id); if (t !== undefined) return t; this.photos.set(id, null);
+    this.ready = fetch(`assets/sky/${id}.webp`).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); }).then((b) => createImageBitmap(b, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).then((bmp) => {
+      const x = new THREE.Texture(bmp); x.flipY = false; x.generateMipmaps = false; x.minFilter = x.magFilter = THREE.LinearFilter; x.wrapS = THREE.RepeatWrapping; x.colorSpace = THREE.NoColorSpace; x.needsUpdate = true;
+      this.photos.set(id, x); if (this.id === id) this._skyPhoto(); if (this.onSky) this.onSky(id);
+    }).catch((e) => console.info('天空照片沒有載入，改用程式畫的天空：' + e.message));
+    return null;
   }
 
   // 天空照片：用到哪張才載哪張。載到之前（或載入失敗時）用程式畫的天空
   _skyPhoto() {
-    const id = this.id, d = this.def, S = d.sky, t = this.usePhoto && S ? this.photos.get(id) : null;
-    if (this.usePhoto && S && t === undefined) {
-      this.photos.set(id, null);
-      this.ready = fetch(`assets/sky/${id}.webp`).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); }).then((b) => createImageBitmap(b, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).then((bmp) => {
-        const x = new THREE.Texture(bmp); x.flipY = false; x.generateMipmaps = false; x.minFilter = x.magFilter = THREE.LinearFilter; x.wrapS = THREE.RepeatWrapping; x.colorSpace = THREE.NoColorSpace; x.needsUpdate = true;
-        this.photos.set(id, x); if (this.id === id) { this._skyPhoto(); if (this.onSky) this.onSky(); }
-      }).catch((e) => console.info('天空照片沒有載入，改用程式畫的天空：' + e.message));
-    }
-    const u = this.u, on = !!t; u.uPhoto.value = on ? 1 : 0; this.photoOn = on;
-    if (on) {
-      u.tSkyP.value = t; u.uSkyA.value.set(S.u - (Math.atan2(this.discDir.z, this.discDir.x) / (Math.PI * 2) + 0.5) + 2, S.g, S.sat, S.disc); u.uSkyT.value = V(S.tint);
-      const k = d.sunI * Math.max(0.2, this.sunDir.y) * 0.32 + S.g; u.uGnd.value.set(d.gnd[0] * d.sunCol[0] * k, d.gnd[1] * d.sunCol[1] * k, d.gnd[2] * d.sunCol[2] * k);   // 地面反彈上來的光
-    } else u.uGnd.value = V(d.gnd);
-    const L = this.lit, mc = d.sunI / Math.PI; L.uSunDir.value.copy(this.sunDir); L.uSunCol.value.set(d.sunCol[0] * mc, d.sunCol[1] * mc, d.sunCol[2] * mc);
-    if (on) { const g = S.g * S.amb; L.uSky.value.set(S.tint[0] * g * 0.93, S.tint[1] * g, S.tint[2] * g * 1.14); L.uGndC.value.copy(u.uGnd.value).multiplyScalar(S.amb); } else { const h = d.hemiI / Math.PI; L.uSky.value.set(d.hemiSky[0] * h, d.hemiSky[1] * h, d.hemiSky[2] * h); L.uGndC.value.set(d.hemiGnd[0] * h, d.hemiGnd[1] * h, d.hemiGnd[2] * h); }
-    this.hemi.intensity = d.hemiI * (on ? 0.12 : 1);
-    this.scene.environmentIntensity = on ? S.amb : d.envI;
-    this._bakeEnv();
+    const d = this.def, S = d.sky, t = S ? this._photo(this.id) : null, u = this.u, on = !!t;
+    if (on) { u.tSkyP.value = t; u.uSkyA.value.set(S.u - (Math.atan2(this.discDir.z, this.discDir.x) / (Math.PI * 2) + 0.5) + 2, S.g, S.sat, S.disc); u.uSkyB.value.w = S.disc; u.uSkyT.value.fromArray(S.tint); }
+    this._light(on, d); this._bakeEnv();
   }
-  setPhoto(on) { if (on === this.usePhoto) return; this.usePhoto = on; if (this.id) this._skyPhoto(); }
+  // 打光：有照片時天空光來自照片。gate = 陽光剩幾成、boost = 天空光加成（閃電）。遠景、樹、花草、水共用 this.lit
+  _light(on, d, gate = 1, boost = 1) {
+    const u = this.u, S = d.sky; u.uPhoto.value = on ? 1 : 0; this.photoOn = on;
+    if (on) { const k = d.sunI * gate * Math.max(0.2, this.sunDir.y) * 0.32 + S.g; u.uGnd.value.set(d.gnd[0] * d.sunCol[0] * k, d.gnd[1] * d.sunCol[1] * k, d.gnd[2] * d.sunCol[2] * k); }   // 地面反彈上來的光
+    else u.uGnd.value.fromArray(d.gnd);
+    const L = this.lit, mc = (d.sunI * gate) / Math.PI; L.uSunDir.value.copy(this.sunDir); L.uSunCol.value.set(d.sunCol[0] * mc, d.sunCol[1] * mc, d.sunCol[2] * mc);
+    if (on) { const g = S.g * S.amb * boost; L.uSky.value.set(S.tint[0] * g * 0.93, S.tint[1] * g, S.tint[2] * g * 1.14); L.uGndC.value.copy(u.uGnd.value).multiplyScalar(S.amb * boost); } else { const h = d.hemiI * 0.75 * boost; L.uSky.value.set(d.hemiSky[0] * h, d.hemiSky[1] * h, d.hemiSky[2] * h); L.uGndC.value.set(d.hemiGnd[0] * h * 0.8, d.hemiGnd[1] * h * 0.8, d.hemiGnd[2] * h * 0.8); }
+    this.hemi.intensity = d.hemiI * (on ? 0.12 : 1) * boost; this.scene.environmentIntensity = (on ? S.amb : d.envI) * boost;
+  }
+  setPhoto(on) { if (on === this.usePhoto) return; this.usePhoto = on; if (this.id && this.id !== '*') this._skyPhoto(); }
 
   // 把天空烤成環境貼圖 → 金屬、玻璃之類的反射會帶到天空的顏色
   _bakeEnv() {

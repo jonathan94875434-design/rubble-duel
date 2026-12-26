@@ -254,7 +254,7 @@ export class Combat {
           else {
             if (h.first) {
               g.fx.impact(px, py, pz, h.nx, h.ny, h.nz, h.type, np > 1 ? 2 : 4);
-              g.fx.hole(px, py, pz, h.nx, h.ny, h.nz, ci);
+              { const q = [px, py, pz], n = g.world.seat(h, q); g.fx.hole(q[0], q[1], q[2], n[0], n[1], n[2], ci); }
               if (!snd) { snd = true; g.sfx.impact(BLOCK[h.type].surf, h.dist, g.panOf(px, pz)); }
             }
             if (h.left < 0) stop = h;                                   // 打不穿、也沒打碎：子彈停在這一格
@@ -356,10 +356,11 @@ export class Combat {
           p.pos.addScaledVector(_d, ph.t); this.explode(p, ph.id); done = true;
         } else if (bh) {
           p.pos.addScaledVector(_d, Math.max(0, bh.dist - 0.02));
-          if (pr.bounce && bh.dist > 0) {
-            _n.set(bh.nx, bh.ny, bh.nz);
-            p.vel.addScaledVector(_n, -2 * p.vel.dot(_n)).multiplyScalar(pr.bounce);
-            p.pos.addScaledVector(_n, 0.03);
+          if (pr.bounce && (bh.dist > 0 || BLOCK[bh.type].nat)) {
+            if (bh.dist > 0) { const n = g.world.seat(bh, [p.pos.x, p.pos.y, p.pos.z]); _n.set(n[0], n[1], n[2]); } else _n.set(0, 1, 0);     // 斜坡：照看得到的斜面彈開；已經陷進去一點就往上推
+            const vn = p.vel.dot(_n); if (vn < 0) p.vel.addScaledVector(_n, -2 * vn).multiplyScalar(pr.bounce);
+            const k = bh.dist > 0 ? 0.03 : 0.08, solid = () => { const t = g.world.get(Math.floor(p.pos.x / BS), Math.floor(p.pos.y / BS), Math.floor(p.pos.z / BS)); return t && !BLOCK[t].nat; };
+            p.pos.addScaledVector(_n, k); if (solid()) { p.pos.addScaledVector(_n, -k); if (solid()) p.pos.addScaledVector(_d, -0.06); }                // 斜坡緊貼著牆：不要被推進牆裡
             g.sfx.bounce(p.pos.distanceTo(g.camera.position));
           } else if (p.local) { p.pos.addScaledVector(_d, -0.08); this.explode(p); done = true; }
           else { p.frozen = now; p.mesh.visible = false; }

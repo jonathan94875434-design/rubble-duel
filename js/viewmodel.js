@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { buildGun, buildProp } from './gunmodel.js';
-import { SKINS, gunSkin } from './skins.js';
+import { gunSkin } from './skins.js';
+import { HT, heroMat, tint } from './heroes.js';
+import { fpArm, fpLook } from './outfits.js';
 
 // 第一人稱手上的槍＋雙手：獨立場景、獨立鏡頭，畫在世界上面（深度清掉），所以不會插進牆裡。
 // 槍是真實比例（js/gunmodel.js），右手握在槍的原點，左手扶在 userData.gripL；
@@ -111,16 +113,6 @@ function handGeo(P) {
   const b = T(P.back).normalize().multiplyScalar(0.0052), k0 = T(P.fingers[0][0]).add(b), k3 = T(P.fingers[3][0]).add(b);
   return [mergeGeo(gs), capsule(k0, k3, 0.0066, 5)];
 }
-// 前臂：沿 +Z 從手腕伸向手肘。前面一小段是手套口，後面是袖子（袖口有一圈收邊）
-function armGeo() {
-  const L = (pts, seg) => { const g = new THREE.LatheGeometry(pts.map((p) => new THREE.Vector2(p[0], p[1])), seg); g.rotateX(HP); g.scale(0.84, 1, 1); return g; };
-  return [
-    L([[0, -0.03], [0.02, -0.027], [0.029, -0.014], [0.0315, 0.002], [0.033, 0.034], [0, 0.034]], 10),
-    L([[0, 0.03], [0.039, 0.03], [0.041, 0.044], [0.0385, 0.05], [0.041, 0.09], [0.0455, 0.17], [0.05, 0.3], [0.053, 0.62]], 10),
-    L([[0.0462, 0.176], [0.0478, 0.2]], 10),
-  ];
-}
-
 // ───────── 槍口火光的貼圖 ─────────
 function mkCanvasTex(w, h, draw) {
   if (typeof document === 'undefined') return null;
@@ -167,25 +159,6 @@ const Q_SIDE = basisQ(V(0, 0, -1), V(1, 0, 0), V(0, -1, 0));          // 從左�
 const Q_KNIFE = quat(0, 0, -0.5).multiply(basisQ(V(0, 0.643, 0.766), V(0, -0.766, 0.643), V(1, 0, 0)));
 const GRAV = 6.5;
 
-// 手套、護墊、袖子的表面：用模型座標算凹凸（針織、皮革的細紋、布料的格紋與皺褶），不需要貼圖座標
-const CLOTH = {
-  glove: 'float g1 = cn(p * 900.), g2 = cn(p * 210.), g3 = cn(p * vec3(60., 60., 34.)); float kn = sin(p.x * 2600. + g2 * 3.) * sin(p.z * 2600. + g2 * 3.); h = g1 * .00016 + kn * .00005 + g2 * .0004 + g3 * .0022; dirt = g3 * .5 + g2 * .5;',
-  pad: 'float g1 = cn(p * 520.), g2 = cn(p * 150.); h = g1 * .0003 + g2 * .0007; dirt = g2;',
-  sleeve: 'float w = max(sin(p.x * 3000.) * .5 + .5, sin(p.z * 3000.) * .5 + .5), rs = max(smoothstep(.90, 1., sin(p.x * 900.)), smoothstep(.90, 1., sin(p.z * 900.))), f = cn(vec3(p.xy * 26., p.z * 58.)), f2 = cn(vec3(p.xy * 60., p.z * 95.) + 7.); h = w * .00010 + rs * .00016 + f * .0085 + f2 * .0028; dirt = f * .6 + cn(p * 320.) * .4;',
-};
-function cloth(m, kind) {
-  m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOp = position;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vOp; float ch(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-float cn(vec3 p) { p += 500.; vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(mix(ch(i), ch(i + vec3(1., 0., 0.)), f.x), mix(ch(i + vec3(0., 1., 0.)), ch(i + vec3(1., 1., 0.)), f.x), f.y), mix(mix(ch(i + vec3(0., 0., 1.)), ch(i + vec3(1., 0., 1.)), f.x), mix(ch(i + vec3(0., 1., 1.)), ch(i + vec3(1., 1., 1.)), f.x), f.y), f.z); }`)
-      .replace('#include <map_fragment>', `float h = 0., dirt = .5; { vec3 p = vOp; ${CLOTH[kind]} } diffuseColor.rgb *= .66 + .62 * dirt;`)
-      .replace('#include <normal_fragment_maps>', 'vec3 sX = dFdx(-vViewPosition), sY = dFdy(-vViewPosition), R1 = cross(sY, normal), R2 = cross(normal, sX); float dt3 = dot(sX, R1); normal = normalize(abs(dt3) * normal - sign(dt3) * (dFdx(h) * R1 + dFdy(h) * R2));')
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(roughness + (dirt - .5) * .35, .3, 1.);');
-  };
-  m.customProgramCacheKey = () => 'cloth|' + kind; return m;
-}
-
 export class ViewModel {
   constructor() {
     this.scene = new THREE.Scene();
@@ -205,17 +178,14 @@ export class ViewModel {
     this.guns = {}; this.gun = null; this.u = null; this.id = null; this.key = null;
 
     // 手與前臂
-    this.mGlove = cloth(new THREE.MeshStandardMaterial({ color: 0x23262d, roughness: 0.8, metalness: 0 }), 'glove');
-    this.mPad = cloth(new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.6, metalness: 0 }), 'pad');
-    this.mSleeve = cloth(new THREE.MeshStandardMaterial({ color: 0x4d5a48, roughness: 0.94, metalness: 0 }), 'sleeve');
-    this.mBand = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0x00ffe0, emissiveIntensity: 2.4, roughness: 0.6 });
+    this.mHero = heroMat({ view: true }); this.mPad = new THREE.MeshStandardMaterial({ color: 0x24262b, roughness: 0.6 });   // 手套、袖子、臂甲共用角色造型那個材質；mPad 給快速裝彈器這類小道具
     const hand = (poses) => {
       const g = new THREE.Group(); g.userData.pose = {};
-      for (const n of poses) { const [a, b] = handGeo(POSE[n]), h = new THREE.Group(); h.add(new THREE.Mesh(a, this.mGlove), new THREE.Mesh(b, this.mPad)); h.visible = false; g.userData.pose[n] = h; g.add(h); }
+      for (const n of poses) { const [a, b] = handGeo(POSE[n]), h = new THREE.Group(); tint(a, [0, 0, 0, 1]); tint(b, [0, 0, 0, 1]); h.add(new THREE.Mesh(a, this.mHero), new THREE.Mesh(b, this.mHero)); h.visible = false; g.userData.pose[n] = h; g.add(h); }
       this.holder.add(g); return g;
     };
     this.handR = hand(['grip', 'fist']); this.handL = hand(['hold', 'support']);
-    const ag = armGeo(), arm = () => { const g = new THREE.Group(); g.add(new THREE.Mesh(ag[0], this.mGlove), new THREE.Mesh(ag[1], this.mSleeve), new THREE.Mesh(ag[2], this.mBand)); g.children[2].visible = false; this.rig.add(g); return g; };
+    const arm = () => { const m = new THREE.Mesh(new THREE.BufferGeometry(), this.mHero); this.rig.add(m); return m; };
     this.armR = arm(); this.armL = arm();
     this.poseR = 'grip'; this.poseL = 'hold';
     this.held = new THREE.Group(); this.handL.add(this.held); this.props = {};   // 左手拿著的東西（子彈、榴彈、投擲物）
@@ -278,16 +248,14 @@ export class ViewModel {
     if (u.parts.drum) this.drumAng = this.drumTo = 0;
   }
 
-  // 袖子 = 造型的身體色（null = 隊伍色）、手套 = 邊條色；有發光色的造型在袖子上多一圈光帶
+  // 手套、袖子、臂甲換成自己選的造型（零件在 outfits.js 的 fpArm）；隊伍色的造型看 teamColor
   setLook(skinId, teamColor = 0x4d5a48) {
-    const sk = SKINS[skinId] || SKINS.recruit || {};
-    this.mSleeve.color.set(sk.body === null || sk.body === undefined ? teamColor : sk.body); { const c = this.mSleeve.color, g = (c.r + c.g + c.b) / 3; c.multiplyScalar(0.8).add(_c.setRGB(g * 0.2, g * 0.2, g * 0.2)).multiplyScalar(0.62); }   // 染過、洗過的布，不是塑膠
-
-    this.mGlove.color.set(sk.trim === undefined ? 0x23262d : sk.trim);
-    { const c = this.mGlove.color, m = Math.max(c.r, c.g, c.b); if (m < 0.06) c.addScalar(0.06 - m); }   // 太黑的手套提亮一點，不然只剩輪廓
-    this.mPad.color.copy(this.mGlove.color).multiplyScalar(0.6);
-    for (const a of [this.armR, this.armL]) a.children[2].visible = !!sk.glow;
-    if (sk.glow) this.mBand.emissive.set(sk.glow);
+    const U = this.mHero.userData.U; U.uTeam.value.set(teamColor).multiplyScalar(0.8); U.uWear.value = 0.5;
+    if (this._look === skinId) return; this._look = skinId;
+    for (const [hand, arm, left] of [[this.handR, this.armR, false], [this.handL, this.armL, true]]) {
+      const L = fpLook(skinId, left); for (const n in hand.userData.pose) { const [a, b] = hand.userData.pose[n].children; tint(a.geometry, L.glove); tint(b.geometry, L.pad); }
+      arm.geometry.dispose(); arm.geometry = fpArm(skinId, left);
+    }
   }
 
   // 世界的光照：sunDir 是「世界座標、指向太陽」；顏色可以是數字或 THREE.Color；envMap 可以是 null（就用天空／地面色自己做一張）
@@ -368,6 +336,7 @@ export class ViewModel {
   // ───────── 每幀 ─────────
   // s: { ads, walkPhase, moving, reload, draw, dx, dy, scoped, dip, vy, crouch, lit, camQuat, loaded }（都可以不給）
   update(dt, s = {}) {
+    HT.value = (performance.now() / 1000) % 3600;   // 發光條、熔岩的流動
     const u = this.u; if (!u) return;
     const A = u.anim || {}, P = this.P, knife = u.kind === 'knife';
     const ads = knife ? 0 : sm(clamp(s.ads || 0)), draw = s.draw === undefined ? 1 : clamp(s.draw), rl = clamp(s.reload || 0), moving = clamp(s.moving || 0), wp = s.walkPhase || 0, lit = s.lit === undefined ? 1 : clamp(s.lit);

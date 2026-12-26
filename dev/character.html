@@ -20,9 +20,10 @@
 //   pitch=0.3     瞄準俯仰（弧度）   dir=0（移動方向，度；90 = 往右橫移、180 = 後退）
 //   dx=..&dz=..   倒地方向（相對角色：dz=1 往後、dz=-1 往前；不給 = 往後）
 //   view=front|side|back|three|top|low|left|rear3   zoom=1   cy=0.92（鏡頭對準的高度）
-//   boxes=1（畫出受擊判定盒）  grid=1（八個造型排一排；grid=a 前四個、grid=b 後四個）
+//   boxes=1（畫出受擊判定盒）  grid=a|b|c（每六個造型排一排）、grid=1（全部排一排）   lo=1（強制用遠距離的省模型）
 import * as THREE from 'three';
 import { RemotePlayer, EMOTES } from '../js/remote.js';
+import { BONES } from '../js/heroes.js';
 import { SKIN_IDS, SKINS } from '../js/skins.js';
 import { TEAM, PLAYER } from '../js/config.js';
 
@@ -65,11 +66,13 @@ ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground)
 const gridHelper = new THREE.GridHelper(40, 40, 0x44474c, 0x5c5952); gridHelper.position.y = 0.002; scene.add(gridHelper);
 
 // 角色
-const ids = !grid ? [skin] : gridQ === 'a' ? SKIN_IDS.slice(0, 4) : gridQ === 'b' ? SKIN_IDS.slice(4) : SKIN_IDS;
+const ids = !grid ? [skin] : 'abc'.includes(gridQ) ? SKIN_IDS.slice('abc'.indexOf(gridQ) * 6, 'abc'.indexOf(gridQ) * 6 + 6) : SKIN_IDS;
 const dolls = ids.map((id, i) => {
   const rp = new RemotePlayer(scene, TEAM[team] ?? TEAM[0]);
   rp.applySkin(id, TEAM[grid ? i % 2 : team] ?? TEAM[0]); rp.setWeapon(weapon, wskin);
   rp.group.visible = true; rp.alive = true; rp.pitch = pitch;
+  if (qs.get('lo') === '1') { rp.far = true; rp._setGeo(); }
+  rp.mesh.onBeforeRender = () => {};   // 預覽固定用同一種細緻度
   rp.pos.set((i - (ids.length - 1) / 2) * 1.05, 0, 0); rp.lastPos.copy(rp.pos);
   return rp;
 });
@@ -112,14 +115,10 @@ if (boxes) for (const rp of dolls) {
 function measure(rp) {
   rp.group.updateWorldMatrix(true, true);
   const b = new THREE.Box3(), hb = new THREE.Box3(), v = new THREE.Vector3(); let lowY = 1e9, low = '', hiY = -1e9, hi = '';
-  rp.group.traverse((o) => {
-    if (!o.isMesh || !o.visible) return;
-    let p = o, gun = false, head = false;
-    while (p) { if (p === rp.gunHolder) gun = true; if (p === rp.head) head = true; p = p.parent; }
-    if (gun) return;
-    const a = o.geometry.attributes.position;
-    for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld); b.expandByPoint(v); if (head) hb.expandByPoint(v); if (v.y < lowY) { lowY = v.y; low = o.parent.name; } if (v.y > hiY) { hiY = v.y; hi = o.parent.name; } }
-  });
+  {   // 蒙皮網格：每個頂點只跟一根骨頭走
+    const o = rp.mesh, a = o.geometry.attributes.position, si = o.geometry.attributes.skinIndex;
+    for (let i = 0; i < a.count; i++) { const n = BONES[si.getX(i)]; v.fromBufferAttribute(a, i).applyMatrix4(rp.bone[n].matrixWorld); b.expandByPoint(v); if (n === 'head') hb.expandByPoint(v); if (v.y < lowY) { lowY = v.y; low = n; } if (v.y > hiY) { hiY = v.y; hi = n; } }
+  }
   const r = (x) => +x.toFixed(3), P = rp.pos;
   let tris = 0, meshes = 0;
   rp.group.traverse((o) => { if (o.isMesh && o.visible) { let p = o, gun = false; while (p) { if (p === rp.gunHolder) gun = true; p = p.parent; } if (!gun) { tris += o.geometry.attributes.position.count / 3; meshes++; } } });
@@ -134,7 +133,7 @@ function frame() {
   const c = dolls[Math.floor(dolls.length / 2)].pos, d = new THREE.Vector3(...(VIEWS[view] || VIEWS.three)).normalize();
   const lying = pose === 'dead' && !grid, bc = lying && window.__info ? window.__info[0].center : null;   // 屍體：鏡頭對準身體中心
   const cx = grid ? (dolls[0].pos.x + dolls[dolls.length - 1].pos.x) / 2 : bc ? bc[0] : c.x, cz = bc ? bc[1] : c.z;
-  const dist = (grid ? (ids.length > 4 ? 9.2 : 5.6) : 4.6) / zoom, ty = num('cy', bc ? 0.3 : 0.92);
+  const dist = (grid ? (ids.length > 6 ? 30 : 7.4) : 4.6) / zoom, ty = num('cy', bc ? 0.3 : 0.92);
   camera.position.set(cx + d.x * dist, c.y + ty + d.y * dist, cz + d.z * dist);
   camera.lookAt(cx, c.y + ty, cz); camera.updateProjectionMatrix();
   // 主光跟著鏡頭轉（從鏡頭左上方打過來），每個角度都看得清楚

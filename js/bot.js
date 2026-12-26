@@ -16,6 +16,18 @@ export const BOT_LEVELS = {
   hard: { name: '困難', aimErr: 2.8, react: 200, speed: 1 },
 };
 
+// 要跳上 1 公尺高的窄缺口之前先對準：身體偏掉超過 12 公分就先站回缺口正前方，不要邊偏邊跳（最多花 0.45 秒對準，之後照跳）
+export function hop(p, i, b, now) {
+  const w = p[i], q = p[i - 1];
+  if (!q || !b.onGround || w.y - b.pos.y <= 0.6) return null;
+  const ax = w.x - q.x, az = w.z - q.z, l = Math.hypot(ax, az); if (l < 0.1) return null;
+  const off = ((b.pos.x - q.x) * az - (b.pos.z - q.z) * ax) / l;
+  if (Math.abs(off) < 0.12 || Math.hypot(b.pos.x - q.x, b.pos.z - q.z) > 1.2) return null;
+  if (!(now - b.hopAt < 1400)) b.hopAt = now; else if (now - b.hopAt > 450) return null;
+  const k = -Math.sign(off);
+  return { wx: (az / l) * k, wz: (-ax / l) * k, jump: false, slow: 0.12 + Math.min(0.28, Math.abs(off)) };
+}
+
 // 練習用對手。它假裝成「訪客」，走跟真人一樣的訊息格式，
 // 所以練習模式也順便測到整套回合流程。移動靠 nav.js 尋路。
 export class Bot {
@@ -158,7 +170,8 @@ export class Bot {
   // 回傳下一步要往哪走 { wx, wz, jump }；沒有路可走回 null
   _follow(now) {
     const b = this.body;
-    if (!this.path || now >= this.planAt || Math.hypot(this.gx - this.px, this.gz - this.pz) > 1.5) this._plan(now);
+    // 跳到一半不重算路線（空中「最近的站立點」會跳來跳去，窄的缺口就永遠跳不過去）
+    if (!this.path || ((b.onGround || now >= this.planAt + 900) && (now >= this.planAt || Math.hypot(this.gx - this.px, this.gz - this.pz) > 1.5))) this._plan(now);
     const p = this.path;
     if (!p) return null;
     while (this.pi < p.length) {
@@ -167,7 +180,7 @@ export class Bot {
     }
     if (this.pi >= p.length) return null;
     const w = p[this.pi], dx = w.x - b.pos.x, dz = w.z - b.pos.z, d = Math.hypot(dx, dz) || 1;
-    return { wx: dx / d, wz: dz / d, jump: b.onGround && w.y - b.pos.y > 0.6 };
+    return hop(p, this.pi, b, now) || { wx: dx / d, wz: dz / d, jump: b.onGround && w.y - b.pos.y > 0.6 };
   }
 
   update(dt, now) {
@@ -203,7 +216,7 @@ export class Bot {
       this.holdT = Math.max(0, this.holdT - dt); this.breachT = Math.max(0, this.breachT - dt);
 
       // 移動：看得到且夠近 → 左右橫移對槍；否則照尋路走過去
-      let wx = 0, wz = 0, jump = false, shootWall = false, facing = null;
+      let wx = 0, wz = 0, jump = false, shootWall = false, facing = null, creep = 1;
       if (this.holdT > 0 && !los) { shootWall = !!wall && !wall.oob && BLOCK[wall.type].hp !== Infinity; } // 站定把牆打穿
       else if (this.holdT > 0) { /* 剛打穿，站定從洞口射 */ }
       else if (los && dist < 24) {
@@ -216,7 +229,7 @@ export class Bot {
         this.stuckN = 0; this.chkAt = 0;
       } else {
         const step = this.breachT > 0 ? null : this._follow(now);
-        if (step) { wx = step.wx; wz = step.wz; jump = step.jump; if (!los) facing = Math.atan2(-wx, -wz); }
+        if (step) { wx = step.wx; wz = step.wz; jump = step.jump; creep = step.slow || 1; if (!los) facing = Math.atan2(-wx, -wz); }
         else if (wall && !wall.oob && BLOCK[wall.type].hp !== Infinity) { shootWall = true; this.holdT = 1.2; this.reactAt = 0; } // 沒路 → 把牆打穿
         else { wx = dx; wz = dz; }
         // 卡住偵測：每秒看一次有沒有前進
@@ -235,7 +248,7 @@ export class Bot {
       b.pitch = lerp(b.pitch, facing !== null ? 0 : Math.asin(dy), turn);
       const wl = Math.hypot(wx, wz), s = Math.sin(b.yaw), c = Math.cos(b.yaw);
       const f = wl > 0 ? (-wx * s - wz * c) / wl : 0, r = wl > 0 ? (wx * c - wz * s) / wl : 0;
-      b.update(dt, { f, r, jump, crouch: false, speed: def.move * this.mods.speed * L.speed * sm, grav: this.mods.grav });
+      b.update(dt, { f, r, jump, crouch: false, speed: def.move * this.mods.speed * L.speed * sm * creep, grav: this.mods.grav });
 
       if (!stopped && foe.al && now >= this.nextShot && ((los && now >= this.reactAt) || shootWall)) this.fire(def, now, dx, dy, dz);
     } else b.update(dt, { f: 0, r: 0, jump: false, crouch: false, speed: 1 });

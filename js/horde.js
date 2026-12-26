@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BS, PLAYER, HORDE } from './config.js';
 import { Player } from './player.js';
 import { Nav } from './nav.js';
+import { hop } from './bot.js';
 import { WEAPONS, falloff } from './weapons.js';
 import { BLOCK } from './world.js';
 import { MAPS } from './maps.js';
@@ -372,7 +373,7 @@ export class Horde {
     const atk = this.cfg.atk !== false;
 
     // ── 要往哪裡走 ──
-    let wx = 0, wz = 0, jump = false, face = null, shootCore = false, follow = false;
+    let wx = 0, wz = 0, jump = false, face = null, shootCore = false, follow = false, creep = 1;
     const strafeHere = (k) => {
       m.strafeT -= dt;
       if (m.strafeT <= 0) { m.strafe = Math.random() < 0.5 ? -1 : 1; m.strafeT = 0.45 + Math.random() * 1.1; }
@@ -421,7 +422,7 @@ export class Horde {
     let breach = false;
     if (follow) {
       const st = m.breachT > 0 ? null : this._follow(m, now);
-      if (st) { wx = st.wx; wz = st.wz; jump = st.jump; face = Math.atan2(-wx, -wz); }
+      if (st) { wx = st.wx; wz = st.wz; jump = st.jump; creep = st.slow || 1; face = Math.atan2(-wx, -wz); }
       else { wx = m.gx - ex; wz = m.gz - ez; face = Math.atan2(-wx, -wz); breach = true; }   // 沒路：直直走過去，前面有牆就打穿
       if (now >= m.chkAt) {                                       // 卡住偵測：每秒看一次有沒有前進
         if (m.chkAt && Math.hypot(b.pos.x - m.cx, b.pos.z - m.cz) < 0.35) {
@@ -446,7 +447,7 @@ export class Horde {
     const wl = Math.hypot(wx, wz), sn = Math.sin(b.yaw), cs = Math.cos(b.yaw);
     const f = wl > 1e-4 ? (-wx * sn - wz * cs) / wl : 0, r = wl > 1e-4 ? (wx * cs - wz * sn) / wl : 0;
     const wmove = m.wd ? m.wd.move : 1.15, slow = this.kind === 'dm' && m.beh !== 'hunt' ? 0.55 : 1;
-    b.update(dt, { f, r, jump, crouch: false, speed: d.speed * wmove * slow });
+    b.update(dt, { f, r, jump, crouch: false, speed: d.speed * wmove * slow * creep });
 
     // ── 開槍 ──
     if (!atk || !m.wd || now < m.nextShot) return;
@@ -462,7 +463,7 @@ export class Horde {
   _follow(m, now) {
     const b = m.body;
     const moved = Math.hypot(m.gx - m.pgx, m.gz - m.pgz) > 1.5;
-    if ((!m.path || now >= m.planAt || moved) && this.pathBudget > 0) {
+    if ((!m.path || ((now >= m.planAt || moved) && (b.onGround || now >= m.planAt + 900))) && this.pathBudget > 0) {        // 跳到一半不重算路線
       this.pathBudget--;
       m.path = this.nav.path(b.pos.x, b.pos.y, b.pos.z, m.gx, m.gy, m.gz);
       m.pi = m.path && m.path.length > 1 ? 1 : 0;
@@ -476,7 +477,7 @@ export class Horde {
     }
     if (m.pi >= p.length) return { wx: m.gx - b.pos.x, wz: m.gz - b.pos.z, jump: false };
     const w = p[m.pi], dx = w.x - b.pos.x, dz = w.z - b.pos.z, d = Math.hypot(dx, dz) || 1;
-    return { wx: dx / d, wz: dz / d, jump: b.onGround && w.y - b.pos.y > 0.6 };
+    return hop(p, m.pi, b, now) || { wx: dx / d, wz: dz / d, jump: b.onGround && w.y - b.pos.y > 0.6 };
   }
 
   // 機器人開槍（瞄 (ax,ay,az)）：子彈先碰到誰就算誰——玩家、據點、或方塊

@@ -1,4 +1,4 @@
-// 第三人稱角色模型的截圖：各種姿勢、八個造型、受擊判定盒對位，最後確認遊戲本體開得起來。
+// 第三人稱角色模型的截圖：各種姿勢、全部造型、受擊判定盒對位，最後確認遊戲本體開得起來。
 // 用法：node shot-character.mjs [關鍵字 ...]   只拍檔名含關鍵字的（不給 = 全部）；加 --nogame 跳過遊戲本體那一段
 // 圖存在 tests/shots/c-*.png
 import puppeteer from 'puppeteer-core';
@@ -10,6 +10,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BASE = (process.env.BASE || 'http://localhost:8765/').replace(/\/?$/, '/');
 const args = process.argv.slice(2), only = args.filter((a) => !a.startsWith('--')), noGame = args.includes('--nogame');
 
+const SKIN_IDS = ['recruit', 'shadow', 'desert', 'arctic', 'jungle', 'gold', 'neon', 'lava', 'samurai', 'ninja', 'cyber', 'mecha', 'reaper', 'dragon', 'aurora', 'fox', 'astro', 'elite'];
+const TALL = ['samurai', 'lava', 'dragon', 'gold', 'cyber', 'fox', 'aurora'];   // 頭上有角、羽冠的：裝飾可以高過頭部判定盒一點點
 // 檔名 → 預覽頁的網址參數
 const SHOTS = {
   // 靜態：正面、側面、背面、斜角
@@ -45,11 +47,10 @@ const SHOTS = {
   'dead-0.2': 'pose=dead&t=0.2&view=side', 'dead-0.4': 'pose=dead&t=0.4&view=side', 'dead-end-side': 'pose=dead&t=1.5&view=side', 'dead-end-three': 'pose=dead&t=1.5&view=three', 'dead-end-top': 'pose=dead&t=1.5&view=top',
   'dead-fwd-side': 'pose=dead&t=1.5&view=side&dx=0&dz=-1', 'dead-fwd-three': 'pose=dead&t=1.5&view=three&dx=0&dz=-1', 'dead-fwd-0.35': 'pose=dead&t=0.35&view=side&dx=0&dz=-1',
   'dead-right': 'pose=dead&t=1.5&view=three&dx=1&dz=0.2', 'dead-pack': 'pose=dead&t=1.5&view=side&skin=desert', 'dead-crouch': 'pose=dead&t=1.5&view=three&crouch=1',
-  // 八個造型
-  'skins-front': 'grid=1&pose=idle&t=0.4&view=front', 'skins-back': 'grid=1&pose=idle&t=0.4&view=back', 'skins-run': 'grid=1&pose=run&t=0.2&view=front',
-  'skins-a-front': 'grid=a&pose=idle&t=0.4&view=front', 'skins-b-front': 'grid=b&pose=idle&t=0.4&view=front', 'skins-a-back': 'grid=a&pose=idle&t=0.4&view=back', 'skins-b-back': 'grid=b&pose=idle&t=0.4&view=back',
-  'skins-a-three': 'grid=a&pose=idle&t=0.4&view=three', 'skins-b-three': 'grid=b&pose=idle&t=0.4&view=three', 'skins-a-pistol': 'grid=a&pose=idle&t=0.4&view=front&w=pistol', 'skins-b-crouch': 'grid=b&pose=crouch&t=0.4&view=three',
-  ...Object.fromEntries(['recruit', 'shadow', 'desert', 'arctic', 'jungle', 'gold', 'neon', 'lava'].map((s, i) => ['skin-' + s, `skin=${s}&team=${i % 2}&pose=idle&t=0.4&view=three&zoom=1.5`])),
+  // 全部造型（grid=a|b|c 一次六個）
+  'skins-run': 'grid=1&pose=run&t=0.2&view=front',
+  ...Object.fromEntries(['a', 'b', 'c'].flatMap((g) => [['front', 'pose=idle&t=0.4&view=front'], ['back', 'pose=idle&t=0.4&view=back'], ['three', 'pose=idle&t=0.4&view=three'], ['crouch', 'pose=crouch&t=0.4&view=three'], ['far', 'pose=idle&t=0.4&view=front&lo=1']].map(([k, q]) => [`skins-${g}-${k}`, `grid=${g}&${q}`]))),
+  ...Object.fromEntries(SKIN_IDS.map((s, i) => ['skin-' + s, `skin=${s}&team=${i % 2}&pose=idle&t=0.4&view=three&zoom=1.5`])),
   'skin-recruit-blue': 'skin=recruit&team=1&pose=idle&t=0.4&view=front&zoom=1.5',
 };
 
@@ -70,7 +71,10 @@ for (const [name, q] of Object.entries(SHOTS)) {
   const info = await page.evaluate(() => window.__info[0]);
   console.log(`shot  c-${name}.png  top=${info.top} bottom=${info.bottom} x=${info.x} z=${info.z} headY=${info.headY} tris=${info.tris} meshes=${info.meshes} muzzle=${info.muzzle} kind=${info.kind} low=${info.low} hi=${info.hi}`);
   // 數字檢查：站著頭頂 ≈1.82、蹲著 ≈1.32；頭要落在頭部判定盒裡
-  if (name === 'idle-front') { ok('站立頭頂 ≈ 1.82', Math.abs(info.top - 1.81) < 0.04, info.top); ok('腳底貼地', Math.abs(info.bottom) < 0.012, info.bottom); ok('頭在頭部判定盒內（寬 ±0.2）', info.headX[0] > -0.2 && info.headX[1] < 0.2, info.headX); ok('身體寬度在 ±0.33 內', info.x[0] > -0.35 && info.x[1] < 0.35, info.x); ok('三角形 ≤ 6000', info.tris <= 6000, info.tris); }
+  if (name === 'idle-front') { ok('站立頭頂 ≈ 1.82', Math.abs(info.top - 1.81) < 0.04, info.top); ok('腳底貼地', Math.abs(info.bottom) < 0.012, info.bottom); ok('頭在頭部判定盒內（寬 ±0.2）', info.headX[0] > -0.2 && info.headX[1] < 0.2, info.headX); ok('身體寬度在 ±0.33 內', info.x[0] > -0.35 && info.x[1] < 0.35, info.x); ok('三角形 ≤ 18000（近看的精細版）', info.tris <= 18000, info.tris); }
+  // 每個造型：一個人最多兩次繪製（身體＋披風）、頭上的裝飾不能高出判定盒太多
+  if (name.startsWith('skin-')) { const id = name.split('-')[1]; ok(`${id} 繪製 ≤ 2 次、三角形 ≤ 26000`, info.meshes <= 2 && info.tris <= 26000, `meshes=${info.meshes} tris=${info.tris}`); ok(`${id} 頭頂高度`, info.top < (TALL.includes(id) ? 1.95 : 1.86) && info.top > 1.76, info.top); }
+  if (/^skins-.-far$/.test(name)) ok(name + ' 遠距離簡模 ≤ 10000 三角形', info.tris <= 10000, info.tris);
   if (name === 'crouch-front') { ok('蹲下頭頂 ≈ 1.32', Math.abs(info.top - 1.31) < 0.04, info.top); ok('蹲下腳底貼地', Math.abs(info.bottom) < 0.012, info.bottom); }
   if (name === 'dead-end-side' || name === 'dead-fwd-side') ok(name + ' 屍體貼地（不飄也不陷）', info.bottom > -0.03 && info.bottom < 0.03 && info.top < 0.5, `bottom=${info.bottom} top=${info.top}`);
   if (name === 'dead-0.2' || name === 'dead-0.4' || name === 'dead-fwd-0.35') ok(name + ' 倒下途中腳不穿地', info.bottom > -0.03, `bottom=${info.bottom} low=${info.low}`);
@@ -121,7 +125,7 @@ if (!noGame && (!only.length || only.includes('game'))) {
       let meshes = 0; r.group.traverse((o) => { if (o.isMesh) meshes++; });
       return { phase: g.phase, visible: r.group.visible, alive: r.alive, meshes, pos: r.pos.toArray().map((v) => +v.toFixed(2)), skin: r.skin, weapon: r.weapon, kind: r.kind, missing: ['die', 'revive', 'fireKick', 'throwAnim', 'emote', 'meleeAnim', 'muzzle', 'rayHit', 'hitFlash', 'applySkin', 'setColor', 'setWeapon', 'push', 'clearBuffer', 'update'].filter((k) => typeof r[k] !== 'function') };
     });
-    ok('遊戲本體：對手模型存在、API 齊全', !!st && st.meshes > 10 && !st.missing.length, JSON.stringify(st));
+    ok('遊戲本體：對手模型存在、API 齊全', !!st && st.meshes >= 2 && !st.missing.length, JSON.stringify(st));
     // 把機器人定住，對手擺在空地上，自己站到他面前看（遊戲裡的光影 + 後製）
     const place = (skin, w, yawOff = 0) => page.evaluate((skin, w, yawOff) => {
       const g = __game, r = g.remote, p = g.player;
@@ -140,10 +144,10 @@ if (!noGame && (!only.length || only.includes('game'))) {
     await page.screenshot({ path: `${OUT}/c-game-wave.png` });
     await place('desert', 'pistol', -0.4); await sleep(600);
     await page.screenshot({ path: `${OUT}/c-game-desert.png` });
-    await page.evaluate(() => { const r = __game.remote; r.die(Math.sin(r.yaw), Math.cos(r.yaw)); }); await sleep(1300);
+    await page.evaluate(() => { const r = __game.remote; r.revive = () => {}; r.die(Math.sin(r.yaw), Math.cos(r.yaw)); }); await sleep(1300);   // 房主那邊他還活著，下一個快照會叫他站起來：先擋掉
     await page.evaluate(() => { __game.player.pitch = -0.45; __game.remote.group.visible = true; }); await sleep(250);
     await page.screenshot({ path: `${OUT}/c-game-dead.png` });
-    const dead = await page.evaluate(() => { const r = __game.remote, d = r.dead; r.revive(); return { dead: d, after: r.dead, emoteT: r.emoteT }; });
+    const dead = await page.evaluate(() => { const r = __game.remote, d = r.dead; delete r.revive; r.revive(); return { dead: d, after: r.dead, emoteT: r.emoteT }; });
     ok('遊戲本體：die / revive', dead.dead === true && dead.after === false, JSON.stringify(dead));
   } catch (e) { console.log('FAIL  遊戲本體流程：' + e.message); }
   ok('遊戲本體：沒有 console / page 錯誤', errs.length === n0);
