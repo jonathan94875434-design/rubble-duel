@@ -61,7 +61,7 @@ void main() {
     ${additive ? 'k = .35 + 1.5 * a * a;' : 'vec2 n = (t.gb * 2. - 1.) * R; k = clamp(.80 + .55 * dot(vec2(n.x, -n.y), uL.xy) + .12 * uL.z, .4, 1.5);'}
   }
   a *= vCol.a; if (a < .003) discard;
-  gl_FragColor = vec4(vCol.rgb * k * ${additive ? '1.' : 'uLight'}, a);
+  gl_FragColor = vec4(vCol.rgb * k * ${additive ? 'vec3(1., .66, .42) * .72' : 'uLight'}, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   ${additive ? '' : '#include <fog_fragment>'}
@@ -241,7 +241,7 @@ export class FX {
     this.lnext = 0;
 
     // 煙霧彈的煙團：一堆不透明的灰色多面體，雙面都畫（人在煙裡面也看不出去）
-    this.clouds = [];
+    this.clouds = []; this._heat = []; this.vol = false;
     // 表面用雜訊推得凹凸翻滾、輪廓打散成毛邊，看起來是一團煙；中間仍然完全擋住視線
     this.puffGeo = new THREE.IcosahedronGeometry(1, 9);
     const pm = new THREE.MeshLambertMaterial({ color: 0xb0b3b9, emissive: 0x303238, side: THREE.DoubleSide }), pu = this.puffU = { uT: { value: 0 } };
@@ -297,6 +297,8 @@ export class FX {
     return false;
   }
 
+  // 爆炸剛過的熱空氣（後製的熱浪用）
+  heat() { const o = this._heat, now = performance.now(); for (let i = o.length - 1; i >= 0; i--) { const k = 1 - (now - o[i].t0) / 1600; if (k <= 0) o.splice(i, 1); else o[i].r = o[i].r0 * k; } return o; }
   clearClouds() { for (const c of this.clouds) this.scene.remove(c.group); this.clouds.length = 0; }
 
   // ───────── 火（燃燒瓶）─────────
@@ -371,6 +373,7 @@ export class FX {
 
   // 子彈打在方塊上：小碎屑 + 一團灰；打到金屬會噴火花
   impact(x, y, z, nx, ny, nz, type, n = 4) {
+    if (ny > 0.5) this.world.ripple(x, z, 1.6);
     const def = BLOCK[type], c = def ? def.color : [0.5, 0.5, 0.5], k = this._lit(x + nx * 0.2, y + ny * 0.2, z + nz * 0.2);
     for (let i = 0; i < n; i++) {
       this.spawn(x, y, z, nx * 2.2 + (Math.random() - 0.5) * 3, ny * 2.2 + Math.random() * 2.5, nz * 2.2 + (Math.random() - 0.5) * 3,
@@ -434,6 +437,7 @@ export class FX {
     b.ring.visible = gy !== null;
     if (gy !== null) { b.ring.position.set(x, gy + 0.04, z); this.scorch.add(x, gy, z, 0, 1, 0, radius * 1.15, w.inb(bx, by - 1, bz) ? w.idx(bx, by - 1, bz) : -1); }
     if (this.onBoom) this.onBoom(x, y, z, radius);
+    this.world.ripple(x, z, 4); this._heat.push({ x, y: y + 0.6, z, r: 0, r0: radius * 1.1, t0: performance.now() });
     this.light(x, y + 0.5, z, 0xffa040, 170, 0.42, 26);
     const R = Math.random, lk = this._lit(x, y + 1, z);
     this.glowP.spawn(x, y, z, 0, 0, 0, radius * 1.9, radius * 0.9, 0.07, 3.0, 1.9, 0.9, 0.8);                       // 第一瞬間的閃光
@@ -524,7 +528,8 @@ export class FX {
       if (age >= c.dur) { this.scene.remove(c.group); this.clouds.splice(i, 1); continue; }
       const grow = 1 - Math.pow(1 - Math.min(1, age / 800), 3), k = grow * Math.min(1, (c.dur - age) / 1500);
       for (let j = 0; j < c.puffs.length; j++) { const p = c.puffs[j]; p.me.scale.setScalar(Math.max(0.001, p.s * k * (1 + 0.05 * Math.sin(age * 0.0012 + j)))); }
-      c.group.rotation.y = age * 0.00006;
+      c.k = k; c.lk = Math.min(1, this._lit(c.x, c.y + c.r * 0.5, c.z)); c.group.visible = !this.vol; c.group.rotation.y = age * 0.00006;
+      if (this.vol) continue;                                                   // 有後製時改畫體積煙（post.js），這裡的多面體和軟煙只給低畫質用
       c.wisp += dt;                                                             // 外面包一層會翻滾的軟煙，把中間那團的輪廓蓋掉
       while (c.wisp > 0.024 && k > 0.25) {
         c.wisp -= 0.024;

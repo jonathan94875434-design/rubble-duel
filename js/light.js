@@ -138,3 +138,5 @@ export class GlowLight {
 }
 // 著色器裡把貼圖的值還原成亮度
 export const GLOW_GLSL = 'vec3 glowAt(sampler3D t, vec3 p, vec3 sz) { vec3 g = texture(t, p.xzy / sz).rgb; return g * g * 4.; }';
+// 後製算出來的接觸陰影（post.js 的 aoA：r = 沒被擋住的比例、g = 離鏡頭多遠）。是上一格的，所以要先換算這個點上一格在螢幕的哪裡；對不上深度就當作沒有
+export const AO_GLSL = 'float scrAO(sampler2D t, mat4 vp, vec3 p) { vec4 c = vp * vec4(p, 1.); if (c.w < .05) return 1.; vec2 u = c.xy / c.w * .5 + .5; if (u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1.) return 1.; vec2 a = textureLod(t, u, 0.).rg; return mix(1., a.r, smoothstep(.08, .03, abs(a.g - c.w) / c.w)); }';

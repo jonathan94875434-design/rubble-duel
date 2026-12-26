@@ -19,10 +19,11 @@ import { MAPS, decodeMap, registerCustom, loadSavedMaps } from './maps.js';
 import { clamp, lerp, r3, roomCode, store } from './util.js';
 import { Environment, ENVS } from './env.js';
 import { Post, QUALITY } from './post.js';
+import { Scatter } from './scatter.js';
 import { Backdrop, BACKDROP_OF } from './backdrop.js';
 import { Decor } from './decor.js';
 import { Ambience } from './ambience.js';
-import { buildBlockTextures } from './textures.js';
+import { buildBlockTextures, loadPhotoTextures } from './textures.js';
 import { skyLitTree } from './skylit.js';
 import { Replay } from './replay.js';
 import { Minimap } from './minimap.js';
@@ -80,7 +81,7 @@ class Game {
       wsp: Object.fromEntries(Object.entries(look.p).filter(([w, f]) => this.crate.has(w + ':' + f))),   // 特殊塗裝 { 武器: 花紋 }
       quality: store.get('quality', 'auto'),    // 畫質：auto / low / medium / high
       xh: { ...DEFAULT_XHAIR, ...(store.get('xh', null) || {}) },   // 準星
-      minimap: store.get('minimap', true), fps: store.get('fps', false),
+      minimap: store.get('minimap', true), fps: store.get('fps', false), mblur: store.get('mblur', true),
       voice: store.get('voice', 'off'), voiceVol: store.get('voiceVol', 1),   // 語音：off / ptt（按住說話）/ open（一直開）
       spray: SPRAYS[store.get('spray')] ? store.get('spray') : 'skull', emote: EMOTES[store.get('emote')] ? store.get('emote') : 'wave',
     };
@@ -103,8 +104,9 @@ class Game {
     this._initRender();
     this.world = new World(this.scene);
     this.fx = new FX(this.scene, this.world);
+    this.post.world = this.world.U; this.world.U.uSkyL.value = this.env.lit.uSky.value; this.world.U.uGndL.value = this.env.lit.uGndC.value; this.post.smokes = this.fx.clouds; this.post.lit = this.env.lit;   // 積水反射、接觸陰影要拿上一格的畫面
     this.fx.onBoom = (x, y, z, r) => this.post.shock(x, y, z, r); this.fx.sunDir = this.env.sunDir;
-    this.backdrop = new Backdrop(this.scene); this.decor = new Decor(this.scene, this.world, this.fx); this.air = new Ambience(this.scene, this.world);   // 遠景、燈光裝飾、空氣裡飄的東西（都只是畫面）
+    this.backdrop = new Backdrop(this.scene, this.world.U, this.env); this.decor = new Decor(this.scene, this.world, this.fx); this.air = new Ambience(this.scene, this.world); this.scatter = new Scatter(this.scene, this.world, this.env);   // 遠景、燈光裝飾、空氣裡飄的東西（都只是畫面）
     this.sfx = new Sfx(); this.sfx.vol = this.settings.vol;
     for (const k of SFX_OPTIONAL) if (typeof this.sfx[k] !== 'function') this.sfx[k] = () => {};
     this.view = new ViewModel();
@@ -152,7 +154,7 @@ class Game {
     const canvas = this.canvas = document.getElementById('game');
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMapping = THREE.CustomToneMapping;   // 曲線在 atmos.js
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(vfovOf(this.settings.afov), 1, 0.05, 700);
     this.camera.rotation.order = 'YXZ';
@@ -170,14 +172,26 @@ class Game {
     const id = QUALITY[this.settings.quality] ? this.settings.quality : this.autoQ, Q = this.Q = QUALITY[id];
     this.qualityId = id;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, Q.pr));
-    this.env.setShadows(Q.shadow); this.post.wantRays = Q.rays;
+    this.env.setShadows(Q.shadow); this.post.wantRays = Q.rays; this.env.setPhoto(!!Q.photo);
     if (!this.tex || this.tex.size !== Q.tex) {
       const old = this.tex;
-      this.tex = buildBlockTextures(this.renderer, Q.tex); this.world.setTextures(this.tex);
+      this.tex = buildBlockTextures(this.renderer, Math.min(512, Q.tex)); this.tex.size = Q.tex; this.world.setTextures(this.tex);
       if (old) old.dispose();
+      if (Q.photo) this._loadPhoto(Q.tex);
     }
+    this.world.U.uPom.value = Q.pom;
     this._resize();
     if (this.envDef) this._scenery();
+  }
+
+  get skyReady() { return this.env.ready; }
+  // 照片材質在背景載入，載完才換上去；載不到就繼續用程式畫的材質
+  _loadPhoto(size) {
+    const want = this.tex;
+    this.photoReady = loadPhotoTextures(this.renderer, size).then((t) => {
+      if (this.tex !== want) { t.dispose(); return false; }          // 載入途中又換了畫質
+      this.tex = t; this.world.setTextures(t); want.dispose(); return true;
+    }).catch((e) => { console.info('照片材質沒有載入，改用程式材質：' + e.message); return false; });
   }
 
   // 換地圖：重建地形，天氣跟著換
@@ -194,13 +208,14 @@ class Game {
   }
   _applyEnv() { const m = MAPS[this.world.mapId]; if (m) this.applyEnvDef(m.env, m.ground || 0); }
   applyEnvDef(envId, groundY) {
-    const d = this.envDef = this.env.apply(envId, groundY);
+    const d = this.envDef = this.env.apply(envId, groundY); this.world.U.uSunW.value.copy(this.env.sunDir); this.world.U.uRain.value = d.air === 'rain' ? 1 : 0;
     this.renderer.toneMappingExposure = d.expo;
-    this.post.setGrade(d, this.env.discDir);
+    this.post.setGrade(d, this.env.discDir, this.env.sun, groundY);
     { const M = MAPS[this.world.mapId]; this.world.U.uSkyMin.value = Math.max(d.amb, (M && M.amb) || 0); }
     // 煙塵粒子用的大概光色：天空光 + 一點太陽
     this.fxLight.copy(this.env.hemi.color).multiplyScalar(d.hemiI * 0.3).add(_c1.copy(this.env.sun.color).multiplyScalar(d.sunI * 0.1));
-    if (this.view.setEnv) this.view.setEnv({ sunDir: this.env.sunDir, sunColor: this.env.sun.color, sunIntensity: d.sunI, skyColor: this.env.hemi.color, groundColor: this.env.hemi.groundColor, ambient: d.hemiI, envMap: this.scene.environment });
+    if (this.view.setEnv) this.view.setEnv({ sunDir: this.env.sunDir, sunColor: this.env.sun.color, sunIntensity: d.sunI, skyColor: this.env.hemi.color, groundColor: this.env.hemi.groundColor, ambient: d.hemiI * (this.env.photoOn ? 0.14 : 1), envMap: this.scene.environment });
+    this.env.onSky = () => { if (this.view.setEnv) this.view.setEnv({ envMap: this.scene.environment, ambient: this.envDef.hemiI * (this.env.photoOn ? 0.14 : 1) }); };
     this.sfx.setEnv({ reverb: d.reverb, size: 1.2 + d.reverb * 2 });
     this.world.U.uWet.value = this.Q.deco ? d.wet : 0; this.world.U.uWallT.value.set(...(d.wt || [1, 1, 1]));
     this.groundY = groundY; this.envId = ENVS[envId] ? envId : 'golden';
@@ -211,14 +226,14 @@ class Game {
     const w = this.world, M = MAPS[w.mapId], d = this.envDef, h = (w.X * BS) / 2, Q = this.Q, ed = this.editor && this.editor.on;
     this.backdrop.apply(Q.back ? (!ed && M && M.bg) || BACKDROP_OF[this.envId] : '', h, (w.Z * BS) / 2, h, this.groundY, d);
     this.decor.build(Math.round(this.groundY / BS), d, Q.deco && !ed, ((M && M.bg) || BACKDROP_OF[this.envId]) !== 'forest');
-    this.air.apply(d.air, Q.air, this.groundY, d);
+    this.air.apply(d.air, Q.air, this.groundY, d); this.scatter.apply(Q.scat | 0, d.air === 'leaves');
   }
 
   _resize() {
     const w = innerWidth, h = innerHeight, r = this.renderer;
     r.setSize(w, h, false);
     const s = r.getDrawingBufferSize(_v2s);
-    this.post.configure(this.Q.post, this.Q.msaa, s.x, s.y);
+    this.post.configure(this.Q, s.x, s.y); if (this.fx) this.fx.vol = this.post.on;
     this.viewH = s.y;
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     this.view.setAspect(w / h);
@@ -1199,7 +1214,7 @@ class Game {
         if (p.justJumped) this.sfx.jump();
         if (p.justLanded) { this.sfx.land(surf); this.landDip = Math.min(0.24, p.landSpeed * 0.02); if (p.landSpeed > 7) this.fx.smoke(p.pos.x, p.pos.y + 0.05, p.pos.z, 2, 0.12); }
         // 跑步才有腳步聲；瞄準走、蹲走是安靜的（對手也聽不到）
-        if (p.walkPhase - this.stepPhase > Math.PI) { this.stepPhase = p.walkPhase; if (!p.crouched && p.speed2d() > PLAYER.STEP_SOUND_SPEED) this.sfx.step(surf); }
+        if (p.walkPhase - this.stepPhase > Math.PI) { this.stepPhase = p.walkPhase; this.world.ripple(p.pos.x, p.pos.z, 1); if (!p.crouched && p.speed2d() > PLAYER.STEP_SOUND_SPEED) this.sfx.step(surf); }
       } else this.deathT = Math.min(1, this.deathT + dt * 2.2);
 
       // 被擊倒後過一下 → 開始擊殺回放
@@ -1374,7 +1389,7 @@ class Game {
       if (!rm.alive) continue;
       if (rm.grounded && !rm.crouched && rm.speed > PLAYER.STEP_SOUND_SPEED && !this.oppHas('ghost')) {
         rm._step = (rm._step || 0) + rm.speed * dt;
-        if (rm._step > 2.3) { rm._step = 0; this.sfx.stepRemote(rm.pos.distanceTo(cam.position), this.panOf(rm.pos.x, rm.pos.z), this.surfaceAt(rm.pos.x, rm.pos.y, rm.pos.z)); }
+        if (rm._step > 2.3) { rm._step = 0; this.world.ripple(rm.pos.x, rm.pos.z, 1); this.sfx.stepRemote(rm.pos.distanceTo(cam.position), this.panOf(rm.pos.x, rm.pos.z), this.surfaceAt(rm.pos.x, rm.pos.y, rm.pos.z)); }
       }
       if (rm.justLanded) this.sfx.landRemote(rm.pos.distanceTo(cam.position), this.panOf(rm.pos.x, rm.pos.z), this.surfaceAt(rm.pos.x, rm.pos.y, rm.pos.z));
     }
@@ -1412,8 +1427,10 @@ class Game {
     this.voice.poll(now);
 
     this.env.update(dt, cam.position);
-    this.world.light.update(now); this.world.glow.update(now);
-    this.decor.update(dt); this.backdrop.update(now * 0.001); this.air.update(dt, cam, this.viewH || innerHeight);
+    this.world.light.update(now); this.world.glow.update(now); this.world.tick(dt);
+    { const H = this.post.heat; H.length = 0; for (const f of cb.fires) H.push({ x: f.x, y: f.y + 1.1, z: f.z, r: f.r * 1.25 }); for (const h of this.fx.heat()) H.push(h); }
+    this.post.mblur = this.settings.mblur && inRound && !this.kc ? 0.3 * (1 - cb.ads) : 0;   // 開鏡瞄準時不模糊
+    this.decor.update(dt); this.backdrop.update(now * 0.001); this.scatter.update(dt, cam); this.air.update(dt, cam, this.viewH || innerHeight);
     this.post.render(this.scene, cam, inRound && showView ? this.view : null, dt, alive && inRound && !this.kc ? clamp(1 - meS.hp / 30, 0, 1) : 0);
   }
 }

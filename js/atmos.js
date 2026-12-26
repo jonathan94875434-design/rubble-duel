@@ -41,3 +41,23 @@ C.fog_fragment = `#ifdef USE_FOG
 const add = (u) => { u.fogSunDir = { value: ATM.dir }; u.fogSunCol = { value: ATM.sun }; u.fogHgt = { value: ATM.hgt }; };
 for (const k in THREE.ShaderLib) if (THREE.ShaderLib[k].uniforms.fogColor) add(THREE.ShaderLib[k].uniforms);
 add(THREE.UniformsLib.fog);
+
+// 色調對應：用 AgX 的底片曲線（亮的地方會慢慢褪成白色，不會變成螢光色），再加一點對比和飽和度。所有材質共用。
+C.tonemapping_pars_fragment = C.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `vec3 CustomToneMapping( vec3 color ) {
+  vec3 c = pow(AgXToneMapping(color), vec3(1. / 2.2)); c = pow(c, vec3(1.22)) * 1.06; float l = dot(c, vec3(.2126, .7152, .0722));
+  return pow(clamp(mix(vec3(l), c, 1.16), 0., 1.), vec3(2.2));
+}`);
+
+// 太陽的影子：離擋住它的東西越遠，邊緣越柔（真實的陽光就是這樣：牆腳的影子很利、屋頂投下來的影子邊緣是散的）。
+// 先找附近有沒有東西擋著、平均離多遠，再決定要抹多開。shadowRadius = 每單位深度差要抹開多少（env.js 依地圖大小算）
+{ const s = C.shadowmap_pars_fragment, a = s.indexOf('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )'), b = s.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )');
+  if (a > 0 && b > a) C.shadowmap_pars_fragment = s.slice(0, a) + `#elif defined( SHADOWMAP_TYPE_PCF_SOFT )
+			vec2 spx = 1. / shadowMapSize; float srn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) * 6.2832, sbd = 0., sbn = 0., sR = max(shadowRadius * .030, 1.5 * spx.x);
+			for (int i = 0; i < 5; i++) { float r = sqrt((float(i) + .5) / 5.), t = float(i) * 2.39996 + srn; vec2 o = vec2(cos(t), sin(t)) * r * sR; float d = unpackRGBAToDepth(texture2D(shadowMap, shadowCoord.xy + o)); if (d < shadowCoord.z - r * sR * .3) { sbd += d; sbn += 1.; } }
+			if (sbn < .5) shadow = 1.;                                                // 附近都沒東西擋：一定曬得到，不用再細算
+			else {
+				float pen = clamp((shadowCoord.z - sbd / sbn) * shadowRadius, 1.1 * spx.x, .0060); 
+				if (sbn > 4.5 && pen < sR * .6) shadow = 0.;                            // 附近全部被擋：一定在影子裡
+				else { shadow = 0.; for (int i = 0; i < 9; i++) { float r = sqrt((float(i) + .5) / 9.), t = float(i) * 2.39996 + srn; vec2 o = vec2(cos(t), sin(t)) * r * pen; shadow += texture2DCompare(shadowMap, shadowCoord.xy + o, shadowCoord.z - max(r * pen - spx.x, 0.) * .3); } shadow /= 9.; }
+			}
+		` + s.slice(b); }

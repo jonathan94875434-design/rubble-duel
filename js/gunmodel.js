@@ -62,6 +62,17 @@ const reticleTex = () => tex('reticle', 512, 512, [1, 1], (c, w) => {
 const mats = new Map();
 function M(key, o, Cls = THREE.MeshStandardMaterial) { let m = mats.get(key); if (!m) { m = new Cls(o); m.name = key; mats.set(key, m); } return m; }
 const pbr = (key, color, metalness, roughness, x) => M(key, { color, metalness, roughness, roughnessMap: noiseTex(), ...x });
+// 烤漆：底漆裡有細細的金屬亮片（每一片朝向不一樣，轉動時會一閃一閃），上面再蓋一層透明漆
+function flake(m, k = 0.34) {
+  m.clearcoat = 1; m.clearcoatRoughness = 0.06; m.envMapIntensity = 1.35;
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vFk;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFk = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFk; vec3 fk3(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n{ float fp = max(length(dFdx(vFk)), length(dFdy(vFk))); normal = normalize(normal + (fk3(floor(vFk * 1500.) + 400.) - .5) * ' + k.toFixed(2) + ' * smoothstep(.0014, .0003, fp)); }');
+  };
+  return m;
+}
+const paint = (key, o, k) => { const had = mats.has(key), m = M(key, o, THREE.MeshPhysicalMaterial); return had ? m : flake(m, k); };
 const S = {
   get steel() { return pbr('steel', 0x858a93, 0.8, 0.45); },            // 一般鋼件
   get dark() { return pbr('dark', 0x565a62, 0.55, 0.46); },            // 發黑處理的槍管、機件
@@ -96,7 +107,7 @@ const lift = (hex) => { const c = new THREE.Color(hex), m = Math.max(c.r, c.g, c
 function look(def, wskin) {
   if (wskin && wskin[0] === '*' && FINISHES[wskin.slice(1)]) {
     const id = wskin.slice(1), f = FINISHES[id], map = finishTex(id), o = { metalness: f.m, roughness: f.r, roughnessMap: noiseTex(), map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: f.em };
-    const body = M('fin:' + id + ':b', { color: 0xffffff, ...o });
+    const body = paint('fin:' + id + ':b', { color: 0xffffff, ...o }, 0.2);
     return { body, furn: M('fin:' + id + ':f', { color: 0xb4b4b4, ...o, emissiveIntensity: f.em * 0.7, roughness: Math.min(1, f.r + 0.12) }), blade: M('fin:' + id + ':k', { color: 0xffffff, ...o, metalness: Math.max(0.55, f.m), roughness: Math.min(f.r, 0.3) }), glow: f.glow ? glowM(f.glow) : null };
   }
   const sk = WSKINS[wskin] || {}, c = sk.color, glow = sk.glow ? glowM(sk.glow) : null;
@@ -106,7 +117,7 @@ function look(def, wskin) {
   }
   const f = FIN[wskin] || [0.3, 0.55, 0.7], map = f[3] ? weaveTex() : null;
   return {
-    body: pbr(`sk:${wskin}:b`, c, f[0], f[1], { map }),
+    body: wskin === 'sand' || wskin === 'snow' ? pbr(`sk:${wskin}:b`, c, f[0], f[1], { map }) : paint(`sk:${wskin}:b`, { color: c, metalness: f[0], roughness: f[1], roughnessMap: noiseTex(), map }, wskin === 'carbon' ? 0.05 : 0.2),   // 沙色、雪地是霧面漆
     furn: pbr(`sk:${wskin}:f`, new THREE.Color(c).multiplyScalar(f[2]), f[0] * 0.7, Math.min(1, f[1] + 0.14), { map }),
     glow,
   };

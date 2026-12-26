@@ -150,7 +150,7 @@ export class Hud {
   syncSettings() {
     const st = this.g.settings, x = st.xh;
     for (const [id, key, out, fmt] of this._ranges) { $(id).value = st[key]; $(out).textContent = fmt(+st[key]); }
-    $('chk-wheel').checked = !!st.wheel; $('chk-minimap').checked = !!st.minimap; $('chk-fps').checked = !!st.fps; $('chk-raw').checked = !!st.raw;
+    $('chk-wheel').checked = !!st.wheel; $('chk-minimap').checked = !!st.minimap; $('chk-fps').checked = !!st.fps; $('chk-mblur').checked = !!st.mblur; $('chk-raw').checked = !!st.raw;
     $('rng-sens').value = $('num-sens').value = st.asens; $('rng-ads').value = $('num-ads').value = st.adsMul; $('rng-fov').value = $('num-fov').value = st.afov; this._sensHint();
     const q = this.g.QUALITY[this.g.qualityId];      // 開機時畫質還沒決定，這裡可能是空的
     $('sel-quality').value = st.quality; $('out-quality').textContent = st.quality === 'auto' && q ? `（目前：${q.name}）` : '';
@@ -339,7 +339,7 @@ export class Hud {
       $(rng).addEventListener('input', (e) => set(+e.target.value, rng));
       $(num).addEventListener('change', (e) => set(+e.target.value));
     }
-    for (const [id, key] of [['chk-raw', 'raw'], ['chk-wheel', 'wheel'], ['chk-minimap', 'minimap'], ['chk-fps', 'fps']]) $(id).addEventListener('change', (e) => { g.setSetting(key, e.target.checked); if (key === 'minimap') this._miniVis(); });
+    for (const [id, key] of [['chk-raw', 'raw'], ['chk-wheel', 'wheel'], ['chk-minimap', 'minimap'], ['chk-fps', 'fps'], ['chk-mblur', 'mblur']]) $(id).addEventListener('change', (e) => { g.setSetting(key, e.target.checked); if (key === 'minimap') this._miniVis(); });
     $('sel-quality').addEventListener('change', (e) => { g.setSetting('quality', e.target.value); this.icons = null; this.syncSettings(); });
     $('sel-voice').addEventListener('change', (e) => g.setSetting('voice', e.target.value));
     // 準星

@@ -167,6 +167,25 @@ const Q_SIDE = basisQ(V(0, 0, -1), V(1, 0, 0), V(0, -1, 0));          // 從左�
 const Q_KNIFE = quat(0, 0, -0.5).multiply(basisQ(V(0, 0.643, 0.766), V(0, -0.766, 0.643), V(1, 0, 0)));
 const GRAV = 6.5;
 
+// 手套、護墊、袖子的表面：用模型座標算凹凸（針織、皮革的細紋、布料的格紋與皺褶），不需要貼圖座標
+const CLOTH = {
+  glove: 'float g1 = cn(p * 900.), g2 = cn(p * 210.), g3 = cn(p * vec3(60., 60., 34.)); float kn = sin(p.x * 2600. + g2 * 3.) * sin(p.z * 2600. + g2 * 3.); h = g1 * .00016 + kn * .00005 + g2 * .0004 + g3 * .0022; dirt = g3 * .5 + g2 * .5;',
+  pad: 'float g1 = cn(p * 520.), g2 = cn(p * 150.); h = g1 * .0003 + g2 * .0007; dirt = g2;',
+  sleeve: 'float w = max(sin(p.x * 3000.) * .5 + .5, sin(p.z * 3000.) * .5 + .5), rs = max(smoothstep(.90, 1., sin(p.x * 900.)), smoothstep(.90, 1., sin(p.z * 900.))), f = cn(vec3(p.xy * 26., p.z * 58.)), f2 = cn(vec3(p.xy * 60., p.z * 95.) + 7.); h = w * .00010 + rs * .00016 + f * .0085 + f2 * .0028; dirt = f * .6 + cn(p * 320.) * .4;',
+};
+function cloth(m, kind) {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOp = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vOp; float ch(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float cn(vec3 p) { p += 500.; vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(mix(ch(i), ch(i + vec3(1., 0., 0.)), f.x), mix(ch(i + vec3(0., 1., 0.)), ch(i + vec3(1., 1., 0.)), f.x), f.y), mix(mix(ch(i + vec3(0., 0., 1.)), ch(i + vec3(1., 0., 1.)), f.x), mix(ch(i + vec3(0., 1., 1.)), ch(i + vec3(1., 1., 1.)), f.x), f.y), f.z); }`)
+      .replace('#include <map_fragment>', `float h = 0., dirt = .5; { vec3 p = vOp; ${CLOTH[kind]} } diffuseColor.rgb *= .66 + .62 * dirt;`)
+      .replace('#include <normal_fragment_maps>', 'vec3 sX = dFdx(-vViewPosition), sY = dFdy(-vViewPosition), R1 = cross(sY, normal), R2 = cross(normal, sX); float dt3 = dot(sX, R1); normal = normalize(abs(dt3) * normal - sign(dt3) * (dFdx(h) * R1 + dFdy(h) * R2));')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(roughness + (dirt - .5) * .35, .3, 1.);');
+  };
+  m.customProgramCacheKey = () => 'cloth|' + kind; return m;
+}
+
 export class ViewModel {
   constructor() {
     this.scene = new THREE.Scene();
@@ -186,9 +205,9 @@ export class ViewModel {
     this.guns = {}; this.gun = null; this.u = null; this.id = null; this.key = null;
 
     // 手與前臂
-    this.mGlove = new THREE.MeshStandardMaterial({ color: 0x23262d, roughness: 0.8, metalness: 0 });
-    this.mPad = new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.55, metalness: 0.1 });
-    this.mSleeve = new THREE.MeshStandardMaterial({ color: 0x4d5a48, roughness: 0.94, metalness: 0 });
+    this.mGlove = cloth(new THREE.MeshStandardMaterial({ color: 0x23262d, roughness: 0.8, metalness: 0 }), 'glove');
+    this.mPad = cloth(new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.6, metalness: 0 }), 'pad');
+    this.mSleeve = cloth(new THREE.MeshStandardMaterial({ color: 0x4d5a48, roughness: 0.94, metalness: 0 }), 'sleeve');
     this.mBand = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0x00ffe0, emissiveIntensity: 2.4, roughness: 0.6 });
     const hand = (poses) => {
       const g = new THREE.Group(); g.userData.pose = {};
@@ -262,7 +281,8 @@ export class ViewModel {
   // 袖子 = 造型的身體色（null = 隊伍色）、手套 = 邊條色；有發光色的造型在袖子上多一圈光帶
   setLook(skinId, teamColor = 0x4d5a48) {
     const sk = SKINS[skinId] || SKINS.recruit || {};
-    this.mSleeve.color.set(sk.body === null || sk.body === undefined ? teamColor : sk.body);
+    this.mSleeve.color.set(sk.body === null || sk.body === undefined ? teamColor : sk.body); { const c = this.mSleeve.color, g = (c.r + c.g + c.b) / 3; c.multiplyScalar(0.8).add(_c.setRGB(g * 0.2, g * 0.2, g * 0.2)).multiplyScalar(0.62); }   // 染過、洗過的布，不是塑膠
+
     this.mGlove.color.set(sk.trim === undefined ? 0x23262d : sk.trim);
     { const c = this.mGlove.color, m = Math.max(c.r, c.g, c.b); if (m < 0.06) c.addScalar(0.06 - m); }   // 太黑的手套提亮一點，不然只剩輪廓
     this.mPad.color.copy(this.mGlove.color).multiplyScalar(0.6);

@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 
-// 方塊材質：全部在開機時用著色器「畫」出來，不需要任何圖檔。
+// 方塊材質有兩套：
+//   1. 程式材質：開機時用著色器「畫」出來，不需要圖檔。最低畫質、照片還沒載完、載入失敗時用這套
+//   2. 照片材質：assets/tex/ 的實景掃描照片（Poly Haven，CC0；用 dev/pack-assets.py 壓的），載完就換上去
+// 兩套的格式一樣，差別只有每一層的參數（TEXP）。
 // 每種材質算兩張圖，放進陣列貼圖的同一層：
 //   albedo = 顏色（rgb）＋ 高度（a）
 //   normal = 法線 xy（rg）＋ 粗糙度（b）＋ 金屬度（a）
 // 貼圖用世界座標鋪，一張圖蓋 2 × 2 公尺（= 4 × 4 個方塊），所以看不出一格一格的方塊感。
 export const TEX = {
   BEDROCK: 0, ASPHALT: 1, DIRT: 2, CONCRETE: 3, BRICK: 4, WOOD: 5, METAL: 6, WALL: 7, CONT: 8, CONTTOP: 9,
-  SANDSTONE: 10, SAND: 11, PLASTER: 12, ROCK: 13, GRASS: 14, TILE: 15, SHEET: 16, SANDBAG: 17, CRACK: 18, COUNT: 19,
+  SANDSTONE: 10, SAND: 11, PLASTER: 12, ROCK: 13, GRASS: 14, TILE: 15, SHEET: 16, SANDBAG: 17, CRACK: 18, CLIFF: 19, MEADOW: 20, COUNT: 21,
 };
 
 const FRAG = /* glsl */`
@@ -247,6 +250,8 @@ M mat(int id, vec2 uv) {
   if (id == 15) return tile(uv);
   if (id == 16) return sheet(uv);
   if (id == 17) return sandbag(uv);
+  if (id == 19) return rock(uv);
+  if (id == 20) return grass(uv);
   return cracks(uv);
 }
 
@@ -259,19 +264,63 @@ void main() {
   gl_FragColor = vec4(n.xy * .5 + .5, m.r, m.m);
 }`;
 
+const mkArray = (size, srgb, aniso) => {
+  const rt = new THREE.WebGLArrayRenderTarget(size, size, TEX.COUNT, { depthBuffer: false }), t = rt.texture;
+  t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType;
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true; t.anisotropy = aniso;
+  return rt;
+};
+
+// 每一層的參數：[一公尺鋪幾次, 凹凸真正的深度（公尺）, 1 = 打散重複（每一片換位置再融接，適合沒有固定花紋的材質）, 邊角磨損的半徑（公尺）]
+const PROC_P = Array.from({ length: TEX.COUNT }, () => new THREE.Vector4(0.5, 0.008, 0, 0.012));
+const PHOTO = [   // 順序跟 TEX 一樣：檔名、參數、金屬度、亮度倍率
+  ['rock', [0.37, 0.05, 1, 0.03], 0, 0.4], ['asphalt', [0.42, 0.012, 1, 0.02], 0, 1], ['dirt', [0.45, 0.02, 1, 0.03], 0, 1], ['concrete', [0.37, 0.007, 0, 0.022], 0, 1], ['brick', [0.36, 0.018, 0, 0.022], 0, 1],
+  ['wood', [0.55, 0.010, 0, 0.011], 0, 1], ['metal', [0.5, 0.003, 0, 0.007], 0.55, 1], ['wall', [0.3, 0.012, 0, 0.02], 0, 1], ['cont', [0.526, 0.036, 0, 0.012], 0.05, 1], ['conttop', [0.6, 0.004, 1, 0.012], 0.1, 1],
+  ['sandstone', [0.4, 0.03, 0, 0.03], 0, 1], ['sand', [0.5, 0.012, 1, 0.03], 0, 1], ['plaster', [0.45, 0.005, 1, 0.016], 0, 1], ['rock', [0.37, 0.05, 1, 0.035], 0, 1], ['grass', [0.5, 0.03, 1, 0.03], 0, 1],
+  ['tile', [0.4, 0.010, 0, 0.014], 0, 1], ['sheet', [0.5, 0.016, 0, 0.004], 0.25, 1], ['sandbag', [0.5, 0.06, 0, 0.03], 0, 1], null, ['cliff', [0.04, 0, 1, 0], 0, 1], ['meadow', [0.08, 0, 1, 0], 0, 1],
+];
+
+const BLIT = `varying vec2 vUv; uniform sampler2D tC, tG; uniform float uMode, uMet, uGain, uHalf;
+float q(vec2 o) { return texture2D(tG, clamp(vUv, vec2(uHalf), vec2(1. - uHalf)) * .5 + o).r; }
+void main() {
+  if (uMode < .5) { gl_FragColor = vec4(texture2D(tC, vUv).rgb * uGain, q(vec2(.5, 0.))); return; }
+  gl_FragColor = vec4(q(vec2(0., .5)), q(vec2(.5, .5)), q(vec2(0., 0.)), uMet);
+}`;
+
+// 載入照片材質。全部載完才回傳（中途失敗會丟出錯誤，呼叫的人繼續用程式材質）；proc = 程式材質（裂痕那一層沿用它的畫法）
+export async function loadPhotoTextures(renderer, size, base = 'assets/tex/') {
+  const names = [...new Set(PHOTO.filter(Boolean).map((p) => p[0]))], src = {};
+  await Promise.all(names.flatMap((n) => ['c', 'g'].map(async (k) => {
+    const r = await fetch(`${base}${n}-${k}.webp`); if (!r.ok) throw new Error('材質載入失敗：' + n);
+    const bmp = await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const t = new THREE.Texture(bmp); t.flipY = false; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; t.colorSpace = k === 'c' ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.needsUpdate = true;
+    src[n + k] = t;
+  })));
+  const aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy()), A = mkArray(size, true, aniso), N = mkArray(size, false, aniso);
+  const vs = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }', o = { depthTest: false, depthWrite: false };
+  const blit = new THREE.ShaderMaterial({ uniforms: { tC: { value: null }, tG: { value: null }, uMode: { value: 0 }, uMet: { value: 0 }, uGain: { value: 1 }, uHalf: { value: 1 / 2048 } }, vertexShader: vs, fragmentShader: BLIT, ...o });
+  const proc = new THREE.ShaderMaterial({ uniforms: { uId: { value: TEX.CRACK }, uMode: { value: 0 }, uPx: { value: 1 / size } }, vertexShader: vs, fragmentShader: FRAG, ...o });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blit), scene = new THREE.Scene(), cam = new THREE.Camera(); quad.frustumCulled = false; scene.add(quad);
+  A.texture.generateMipmaps = N.texture.generateMipmaps = false;
+  for (let i = 0; i < TEX.COUNT; i++) {
+    const p = PHOTO[i], last = i === TEX.COUNT - 1, prev = renderer.getRenderTarget(); quad.material = p ? blit : proc;
+    if (p) { const u = blit.uniforms; u.tC.value = src[p[0] + 'c']; u.tG.value = src[p[0] + 'g']; u.uMet.value = p[2]; u.uGain.value = p[3]; }
+    quad.material.uniforms.uMode.value = 0; A.texture.generateMipmaps = last; renderer.setRenderTarget(A, i); renderer.render(scene, cam);   // 縮圖鏈最後一次再一起算
+    quad.material.uniforms.uMode.value = 1; N.texture.generateMipmaps = last; renderer.setRenderTarget(N, i); renderer.render(scene, cam);
+    renderer.setRenderTarget(prev);
+    if (i % 3 === 2) await new Promise((r) => setTimeout(r, 0));                                                                           // 分批做，不要卡住畫面
+  }
+  for (const k in src) { src[k].image.close(); src[k].dispose(); }
+  quad.geometry.dispose(); blit.dispose(); proc.dispose();
+  return { albedo: A.texture, normal: N.texture, size, photo: true, params: PHOTO.map((p) => new THREE.Vector4(...(p ? p[1] : [0.5, 0, 0, 0]))), dispose() { A.dispose(); N.dispose(); } };
+}
+
 // 回傳 { albedo, normal }：兩張陣列貼圖（THREE.DataArrayTexture），層數 = TEX.COUNT
 export function buildBlockTextures(renderer, size = 512) {
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const mk = (srgb) => {
-    const rt = new THREE.WebGLArrayRenderTarget(size, size, TEX.COUNT, { depthBuffer: false });
-    const t = rt.texture;
-    t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType;
-    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.generateMipmaps = true; t.anisotropy = aniso;
-    return rt;
-  };
-  const A = mk(true), N = mk(false);
+  const A = mkArray(size, true, aniso), N = mkArray(size, false, aniso);
   const mat = new THREE.ShaderMaterial({
     uniforms: { uId: { value: 0 }, uMode: { value: 0 }, uPx: { value: 1 / size } },
     vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
@@ -287,5 +336,5 @@ export function buildBlockTextures(renderer, size = 512) {
   }
   renderer.setRenderTarget(prev);
   quad.geometry.dispose(); mat.dispose();
-  return { albedo: A.texture, normal: N.texture, size, dispose() { A.dispose(); N.dispose(); } };
+  return { albedo: A.texture, normal: N.texture, size, params: PROC_P, dispose() { A.dispose(); N.dispose(); } };
 }
